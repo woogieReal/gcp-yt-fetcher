@@ -203,6 +203,8 @@ gcp-yt-fetcher/
 | 6 | `cicd-pipeline` | Phase 6, GitHub 저장소 설정 | `main` push 후 Actions 성공, 새 리비전 배포 확인 | 워크플로 트리거 경로를 `src/`, `test/` 등 제어 서버 관련 파일로 한정(`worker/` 변경은 트리거하지 않음) |
 | 7 | `deploy-verification` | 7장 시나리오 | 운영 환경 E2E 성공 (RSS 감지 → 승인 → 두 Mac 중 하나가 다운로드 → Drive 반영 → iOS 재생) | - |
 
+**진행 상태:** task 1(`gcp-infra-terraform`) 완료 (2026-12-18, PASS). GCP 인프라(Firestore, Pub/Sub, Cloud Run, Cloud Scheduler, IAM, Secret Manager, Artifact Registry, GitHub WIF) 34개 리소스 배포 완료. 다음은 task 2(`project-init`). 각 task의 작업계획·검증결과·작업내역은 `docs/{n}_{name}/`에 있다.
+
 **task 진행 규칙** (`gcp-task-reminder`와 동일)
 * **순서 제약:** task 6(`cicd-pipeline`)은 반드시 task 4(`telegram-bot`) 이후 진행한다. task 3의 `/poll`은 인증 없이 로컬에서만 호출해 검증한다.
 * **커밋:** task가 끝날 때(`/work-log` 이후)마다 커밋해서 다음 task의 `git diff`에 이전 변경이 섞이지 않게 한다.
