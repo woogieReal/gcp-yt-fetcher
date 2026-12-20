@@ -41,3 +41,21 @@ resource "google_secret_manager_secret_version" "telegram_webhook_secret" {
   secret_data_wo         = ephemeral.random_password.telegram_webhook_secret.result
   secret_data_wo_version = var.telegram_webhook_secret_version
 }
+
+# YouTube Data API 키. google_apikeys_key 리소스로 만들면 키 문자열이 state에 남으므로,
+# 키는 gcloud로 발급하고(README) 봇 토큰과 같은 방식으로 write-only 버전에 넣는다.
+resource "google_secret_manager_secret" "youtube_api_key" {
+  secret_id = "yt-fetcher-youtube-api-key"
+
+  replication {
+    auto {}
+  }
+
+  depends_on = [google_project_service.this["secretmanager.googleapis.com"]]
+}
+
+resource "google_secret_manager_secret_version" "youtube_api_key" {
+  secret                 = google_secret_manager_secret.youtube_api_key.id
+  secret_data_wo         = var.youtube_api_key
+  secret_data_wo_version = var.youtube_api_key_version
+}

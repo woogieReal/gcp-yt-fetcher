@@ -29,6 +29,19 @@ variable "telegram_bot_token_version" {
   default     = "1"
 }
 
+variable "youtube_api_key" {
+  description = "YouTube Data API 키 (YouTube Data API로만 제한해 gcloud로 발급). TF_VAR_youtube_api_key 환경 변수로만 주입한다."
+  type        = string
+  sensitive   = true
+  ephemeral   = true
+}
+
+variable "youtube_api_key_version" {
+  description = "API 키 교체 시 1씩 올린다. 값이 바뀔 때만 시크릿 버전이 새로 기록된다."
+  type        = string
+  default     = "1"
+}
+
 variable "telegram_webhook_secret_version" {
   description = "Webhook secret 교체 시 1씩 올린다. 교체하면 Telegram에 setWebhook을 다시 호출해야 한다."
   type        = string

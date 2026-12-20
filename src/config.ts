@@ -8,6 +8,7 @@ const REQUIRED_KEYS = [
   'TELEGRAM_CHAT_ID',
   'TELEGRAM_BOT_TOKEN',
   'TELEGRAM_WEBHOOK_SECRET',
+  'YOUTUBE_API_KEY',
 ] as const;
 
 export interface Config {
@@ -21,6 +22,7 @@ export interface Config {
   telegramChatId: string;
   telegramBotToken: string;
   telegramWebhookSecret: string;
+  youtubeApiKey: string;
   /** 로컬 개발에서 /poll OIDC 검증 생략. NODE_ENV=development일 때만 true가 될 수 있다. */
   skipPollAuth: boolean;
 }
@@ -59,6 +61,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     telegramChatId: required('TELEGRAM_CHAT_ID'),
     telegramBotToken: required('TELEGRAM_BOT_TOKEN'),
     telegramWebhookSecret: required('TELEGRAM_WEBHOOK_SECRET'),
+    youtubeApiKey: required('YOUTUBE_API_KEY'),
     skipPollAuth: nodeEnv === 'development' && env.SKIP_POLL_AUTH?.trim() === 'true',
   };
 }

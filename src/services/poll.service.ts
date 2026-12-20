@@ -1,6 +1,6 @@
 import type { TelegramClient } from '../telegram/client.js';
 import type { ChannelService } from './channel.service.js';
-import type { RssService } from './rss.service.js';
+import type { FeedService } from './feed.service.js';
 import type { VideoService } from './video.service.js';
 
 export interface PollResult {
@@ -8,7 +8,7 @@ export interface PollResult {
   channels: number;
   /** 이번 폴링에서 승인 요청을 보낸 영상 수 */
   newVideos: number;
-  /** RSS 조회에 실패해 건너뛴 채널 수 */
+  /** 피드 조회에 실패해 건너뛴 채널 수 */
   failedChannels: number;
   /** 선점은 했으나 텔레그램 발송에 실패한 영상 수 (기록을 되돌려 다음 폴링에서 재시도) */
   failedNotifications: number;
@@ -21,15 +21,15 @@ export interface PollService {
 export interface PollServiceDeps {
   channels: Pick<ChannelService, 'list' | 'updateTitle'>;
   videos: Pick<VideoService, 'claim' | 'release'>;
-  rss: RssService;
+  feed: Pick<FeedService, 'fetchFeed'>;
   telegram: Pick<TelegramClient, 'sendVideoApproval'>;
 }
 
 /**
- * 등록된 채널의 RSS를 순차 조회해 신규 영상에 승인 요청을 보낸다.
+ * 등록된 채널의 최근 업로드(YouTube Data API)를 순차 조회해 신규 영상에 승인 요청을 보낸다.
  * 채널 목록 조회나 Firestore 기록 실패는 그대로 던져(→ 500) Scheduler가 재시도하게 한다.
  */
-export function createPollService({ channels, videos, rss, telegram }: PollServiceDeps): PollService {
+export function createPollService({ channels, videos, feed: feedService, telegram }: PollServiceDeps): PollService {
   return {
     async poll() {
       const result: PollResult = { channels: 0, newVideos: 0, failedChannels: 0, failedNotifications: 0 };
@@ -40,14 +40,14 @@ export function createPollService({ channels, videos, rss, telegram }: PollServi
       for (const channel of list) {
         let feed;
         try {
-          feed = await rss.fetchFeed(channel.channelId);
+          feed = await feedService.fetchFeed(channel.channelId);
         } catch (err) {
           result.failedChannels += 1;
-          console.error(`poll: 채널 ${channel.channelId} RSS 조회 실패, 건너뜀: ${(err as Error).message}`);
+          console.error(`poll: 채널 ${channel.channelId} 피드 조회 실패, 건너뜀: ${(err as Error).message}`);
           continue;
         }
 
-        // /add 때 RSS가 일시 장애여서 채널 ID를 임시 제목으로 등록했다면 실제 제목으로 바꾼다.
+        // /add 때 채널 조회가 일시 장애여서 채널 ID를 임시 제목으로 등록했다면 피드의 채널 제목으로 바꾼다.
         let channelTitle = channel.title;
         if ((!channelTitle || channelTitle === channel.channelId) && feed.title) {
           channelTitle = feed.title;

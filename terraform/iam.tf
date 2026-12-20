@@ -32,6 +32,7 @@ resource "google_secret_manager_secret_iam_member" "api" {
   for_each = {
     telegram_bot_token      = google_secret_manager_secret.telegram_bot_token.id
     telegram_webhook_secret = google_secret_manager_secret.telegram_webhook_secret.id
+    youtube_api_key         = google_secret_manager_secret.youtube_api_key.id
   }
 
   secret_id = each.value

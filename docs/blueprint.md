@@ -27,7 +27,7 @@
 ## 2. 전체 시스템 아키텍처 및 데이터 흐름
 
 ```text
-[YouTube 채널 공개 RSS 피드]
+[YouTube Data API v3 — 채널 업로드 재생목록] (task 7에서 공개 RSS에서 교체)
        │
        │ ① 주기적 폴링 (Cloud Scheduler, 30분 간격)
        ▼
@@ -95,8 +95,8 @@ Telegram과 Cloud Scheduler 모두 Cloud Run IAM용 ID 토큰을 자동으로 �
 * **Language & Runtime:** TypeScript, Node.js 22 LTS
 * **Framework:** Express
 * **GCP SDK:** `@google-cloud/firestore`, `@google-cloud/pubsub`
-* **HTTP Client:** `axios` (Telegram API 호출, RSS 피드/채널 페이지 조회)
-* **RSS 파싱:** `fast-xml-parser`
+* **HTTP Client:** `axios` (Telegram API, YouTube Data API v3, 채널 페이지 조회)
+* **신규 영상 감지:** YouTube Data API v3 (`playlistItems.list`·`channels.list`, API 키는 Secret Manager). task 3에서 쓰던 공개 RSS + `fast-xml-parser`는 task 7에서 제거
 * **Compute:** Cloud Run (v2 API)
 * **Local Dev:** Docker Compose, `tsx watch` 핫 리로드
 * **CI/CD:** GitHub Actions, Workload Identity Federation (키 없음)
@@ -148,7 +148,7 @@ gcp-yt-fetcher/
 │   ├── auth/
 │   │   └── oidc.ts              # /poll Scheduler OIDC 토큰 검증 (ID 토큰 검증기 + 미들웨어)
 │   ├── routes/
-│   │   ├── poll.routes.ts       # /poll (Scheduler → RSS 폴링 트리거)
+│   │   ├── poll.routes.ts       # /poll (Scheduler → 신규 영상 폴링 트리거)
 │   │   └── webhook.routes.ts    # /webhook (Telegram)  ※ /health는 app.ts에 직접 정의
 │   ├── telegram/
 │   │   ├── auth.ts              # Secret Token 검증, Chat ID 화이트리스트
@@ -157,7 +157,7 @@ gcp-yt-fetcher/
 │   │   ├── client.ts            # sendMessage, editMessageText, answerCallbackQuery
 │   │   └── types.ts             # 사용하는 Telegram Update 최소 타입
 │   ├── services/
-│   │   ├── rss.service.ts       # RSS 조회·파싱
+│   │   ├── feed.service.ts      # YouTube Data API: 업로드 재생목록·채널 조회 (task 7, rss.service.ts 대체)
 │   │   ├── poll.service.ts      # 채널 순회 → 신규 영상 선별 → 승인 요청 발송
 │   │   ├── channel-resolver.service.ts  # URL → 채널 ID 추출
 │   │   ├── channel.service.ts   # Firestore channels CRUD
@@ -212,7 +212,8 @@ gcp-yt-fetcher/
 | 4 | `telegram-bot` | Phase 2 중 Webhook 등록/검증, 인라인 버튼, `/add` `/list` `/remove`, 영상 링크 단축 등록, Pub/Sub 발행 | 인증 테스트 통과, 실제 봇으로 전체 명령어·버튼 동작 확인 | `/add`에 채널 핸들(`@handle`)·구 URL(`/c/`, `/user/`)이 들어올 때 채널 ID 추출 방식을 구현 중 실제 페이지 구조로 검증 (5.2절 "기술적 리스크" 참고) |
 | 5 | `local-worker` | Phase 3 전체 | 단위 테스트 통과(다운로드 로직은 mock), 로컬에서 실제 큐 메시지 Pull → 다운로드 → Drive 폴더 저장까지 1회 성공 | `yt-music-downloader`의 `get_js_challenge_opts()` 그대로 포팅, 포맷 필터를 MP4(H.264+AAC)로 교체 |
 | 6 | `cicd-pipeline` | Phase 6, GitHub 저장소 설정 | `main` push 후 Actions 성공, 새 리비전 배포 확인 | 워크플로 트리거 경로를 `src/`, `test/` 등 제어 서버 관련 파일로 한정(`worker/` 변경은 트리거하지 않음) |
-| 7 | `deploy-verification` | 7장 시나리오 | 운영 환경 E2E 성공 (RSS 감지 → 승인 → 두 Mac 중 하나가 다운로드 → Drive 반영 → iOS 재생) | - |
+| 7 | `youtube-data-api` | (추가) 신규 영상 감지 소스를 공개 RSS → YouTube Data API v3로 교체 | 운영 폴링에서 등록 채널 전부 조회 성공(`failedChannels: 0`), API 키가 Git·state·로그에 없음 | 운영에 채널 12개 등록 후 RSS가 요청의 70~80%를 503으로 반환(Cloud Run 12개 중 10개 실패)해 task 6 이후 추가 |
+| 8 | `deploy-verification` | 7장 시나리오 | 운영 환경 E2E 성공 (신규 영상 감지 → 승인 → 두 Mac 중 하나가 다운로드 → Drive 반영 → iOS 재생) | - |
 
 **진행 상태:** task 1(`gcp-infra-terraform`) 완료 (2026-12-18, PASS). GCP 인프라(Firestore, Pub/Sub, Cloud Run, Cloud Scheduler, IAM, Secret Manager, Artifact Registry, GitHub WIF) 34개 리소스 배포 완료. task 2(`project-init`) 완료 (2026-12-20, PASS). 제어 서버 골격(`config.ts`, `/health`), vitest·supertest 테스트, Dockerfile·compose 로컬 개발 환경 구성. task 3(`rss-detector`) 완료 (2026-12-20, PASS). `/poll`(Scheduler OIDC 검증) → RSS 신규 영상 감지 → Firestore `pending_approval` 기록 → 텔레그램 승인 요청 발송. task 4(`telegram-bot`) 완료 (2026-12-20, PASS). `/webhook`(Secret Token + Chat ID), `/add` `/list` `/remove`, 승인/무시 버튼, 영상 링크 단축 등록, Pub/Sub 발행, YouTube RSS 503 재시도. 운영 Webhook 등록(`npm run webhook:set`)은 task 6 배포 후 실행. task 5(`local-worker`) 완료 (2026-12-20, PASS). Python 워커(Pub/Sub Pull, H.264+AAC MP4 짧은 변 1080p, Drive 저장, 텔레그램 알림, 실패 분류·lease 연장), Mac mini에 launchd 등록. 회사 MacBook은 README 절차로 등록 예정. task 6(`cicd-pipeline`) 완료 (2026-12-20, PASS). GitHub Actions(WIF) 자동 배포 + 스모크 테스트, 첫 배포로 실제 앱 서비스 시작, 운영 Webhook 등록, Scheduler 실제 OIDC 호출 확인. 다음은 task 7(`deploy-verification`). 각 task의 작업계획·검증결과·작업내역은 `docs/{n}_{name}/`에 있다.
 
@@ -226,7 +227,7 @@ gcp-yt-fetcher/
 #### A. 클라우드 제어 영역 (GCP 서버리스)
 
 1. **신규 영상 자동 감지 (`Cloud Scheduler` + `Cloud Run /poll`)**
-   * 내 유튜브 계정 연동(OAuth) 없이 각 채널의 공개 RSS XML 피드(`https://www.youtube.com/feeds/videos.xml?channel_id=<ID>`)를 주기적으로 조회
+   * 내 유튜브 계정 연동(OAuth) 없이 각 채널의 최근 업로드를 주기적으로 조회 — 원안은 공개 RSS(`feeds/videos.xml`)였으나 503이 잦아 task 7에서 YouTube Data API v3(API 키, 업로드 재생목록 `playlistItems.list`)로 교체
    * Firestore `videos`에 기록된 기존 영상 ID와 대조하여 신규 영상만 선별
    * 새 영상 발견 시 텔레그램으로 영상 정보와 함께 **`[📥 드라이브 저장]`**, **`[❌ 무시]`** 인라인 버튼 전송
 2. **텔레그램 양방향 리모컨 (`POST /webhook`)**
@@ -321,13 +322,17 @@ gcp-yt-fetcher/
 | 메서드·경로 | 인증 | 요청 | 성공 응답 | 비고 |
 |---|---|---|---|---|
 | `GET /health` | 없음 | - | `200` | |
-| `POST /poll` | OIDC | - | `200` | RSS 전체 채널 순회, 신규 영상 있으면 텔레그램 발송 |
+| `POST /poll` | OIDC | - | `200` | 전체 채널 순회(YouTube Data API), 신규 영상 있으면 텔레그램 발송 |
 | `POST /webhook` | Secret Token + Chat ID | Telegram Update 객체 | `200` (항상) | 명령어/버튼 분기 처리. 미인증 요청도 `200`으로 응답해 Telegram 재시도를 막되 실제 처리는 하지 않음 |
 
-**RSS 폴링 (`rss.service.ts`)**
-* 등록된 모든 채널의 RSS 피드를 순회 조회, Atom 피드의 `<entry><yt:videoId>`를 Firestore 기존 ID와 대조
+**신규 영상 폴링 (`feed.service.ts`, task 7에서 RSS → YouTube Data API v3)**
+* 등록된 모든 채널의 업로드 재생목록(`UU` + 채널 ID의 `UC` 뒤 부분)을 `playlistItems.list?part=snippet,contentDetails&maxResults=15`(1유닛)로 순회 조회해 Firestore 기존 ID와 대조. 게시 시각은 `contentDetails.videoPublishedAt`(없으면 비공개·삭제 영상이라 건너뜀), 채널 제목은 `snippet.channelTitle`
+* API 키는 `X-Goog-Api-Key` 헤더로 보낸다(URL·로그에 키가 남지 않게). 키는 YouTube Data API로만 제한해 gcloud로 발급하고 ephemeral 변수 → write-only 시크릿 버전(`yt-fetcher-youtube-api-key`) → Cloud Run env `YOUTUBE_API_KEY`
+* 할당량: 무료 일 10,000유닛. 폴링은 채널당 1유닛(채널 12개 × 48회 ≈ 576유닛/일). 채널이 200개를 넘으면 한도에 가까워진다
+* 오류: 5xx·429·네트워크는 0.5/1.5/3초 간격 최대 4회 시도, 403(할당량·키)·400은 재시도 없이 사유(`quotaExceeded` 등) 기록, 404(`playlistNotFound`)는 채널 없음
+* **RSS를 버린 이유(2026-12-20 측정):** 공개 RSS는 요청의 70~80%가 503 — Cloud Run 폴링 1회에서 12개 채널 중 10개가 4회 재시도까지 실패(60초 소요), 로컬 회선도 12개 중 5개 실패. 같은 12개 채널을 Data API로는 재시도 없이 12/12 성공(4.5초)
 * 신규 영상마다 `videos` 문서를 `status: pending_approval`로 생성하고 텔레그램 발송
-* (task 3 결정) 채널의 `addedAt` 이후 게시된 영상만 신규 후보로 본다. RSS가 최근 15개를 돌려주므로 채널 추가 직후 과거 영상이 한꺼번에 알림으로 오는 것을 막고, 이전 영상은 Firestore 조회도 하지 않는다
+* (task 3 결정) 채널의 `addedAt` 이후 게시된 영상만 신규 후보로 본다. 피드가 최근 15개를 돌려주므로 채널 추가 직후 과거 영상이 한꺼번에 알림으로 오는 것을 막고, 이전 영상은 Firestore 조회도 하지 않는다
 * (task 3 결정) `videos/{videoId}`를 `create()`로 먼저 선점한 뒤 발송한다. 폴링이 겹쳐도 한쪽만 발송하며, 발송 실패 시 문서를 삭제해 다음 폴링에서 재시도한다
 * (task 3 결정) 채널은 순차 조회(요청당 타임아웃 10초)하고 인위적 지연은 두지 않는다. 조회 실패 채널만 건너뛰고 나머지는 계속 처리하며, 채널 목록 조회 실패는 `500`으로 응답해 Scheduler가 재시도한다
 * 인라인 버튼 `callback_data`: `approve:<videoId>` / `ignore:<videoId>` (task 4 콜백 처리가 파싱)
@@ -338,8 +343,8 @@ gcp-yt-fetcher/
 * `@handle`, `/c/`, `/user/` 형태는 채널 페이지를 조회해 `channelId` 패턴을 파싱 (5.2절 리스크 참고)
 * 영상 URL이 들어오면 비디오 페이지에서 채널 ID를 역으로 추출
 * (task 4 확정, 2026-12-20 실제 페이지 확인) 채널 페이지는 `<link rel="canonical" href=".../channel/UC…">`(대체: `"externalId"`), 영상 페이지는 `"videoDetails"` 이후의 `"channelId"`(추천 영상 채널과 섞이지 않게), 제목은 `og:title`. 없는 핸들은 404. 한글 등 유니코드 핸들은 인코딩해 요청
-* 채널 제목은 공식 RSS `<feed><title>`에서 가져온다. 사용자 입력 URL은 그대로 요청하지 않고 호스트(`youtube.com`·`www.`·`m.`·`youtu.be`)와 경로를 검증한 뒤 `https://www.youtube.com/...`으로 재구성한다(SSRF 방지)
-* **YouTube RSS 간헐적 503:** 같은 채널에도 503이 자주 섞인다(연속 6회 중 4회 확인). RSS 조회는 5xx·429·네트워크 오류에 0.5/1.5/3초 간격으로 최대 4회 시도한다. `/add`는 404(피드 없음)일 때만 거부하고, 일시 장애면 채널 ID를 임시 제목으로 등록한 뒤 다음 폴링에서 RSS 제목으로 갱신한다
+* 채널 존재·제목은 YouTube Data API `channels.list`(1유닛)로 확인한다(task 7, 이전엔 RSS `<feed><title>`). 결과가 비면 없는 채널로 거부한다. 사용자 입력 URL은 그대로 요청하지 않고 호스트(`youtube.com`·`www.`·`m.`·`youtu.be`)와 경로를 검증한 뒤 `https://www.youtube.com/...`으로 재구성한다(SSRF 방지)
+* **채널 조회 일시 장애:** `/add`에서 채널 조회가 재시도 후에도 실패하면 채널 ID를 임시 제목으로 등록하고 다음 폴링에서 피드의 채널 제목으로 갱신한다 (task 4에서 RSS 503 대응으로 도입, task 7에서 Data API로 바뀐 뒤에도 유지)
 
 **명령어/콜백 처리 (`telegram/`)**
 * `/add`, `/list`, `/remove`는 Firestore `channels` CRUD로 직결
@@ -413,7 +418,7 @@ gcp-yt-fetcher/
 | Terraform | 인프라 | Terraform CLI | `terraform fmt -check`, `validate`, `plan` |
 
 ### 테스트 원칙
-* 자동 테스트는 **실제 외부 API를 호출하지 않는다.** Firestore, Pub/Sub, Telegram 발송, RSS 조회, 채널 페이지 조회는 mock으로 대체한다
+* 자동 테스트는 **실제 외부 API를 호출하지 않는다.** Firestore, Pub/Sub, Telegram 발송, YouTube Data API 조회, 채널 페이지 조회는 mock으로 대체한다
 * 로컬 워커의 `yt_dlp.YoutubeDL` 호출은 테스트에서 mock 처리하고, 실제 다운로드는 수동 시나리오로 검증한다
 * 라우터는 Express 앱을 만드는 함수와 서버 기동(`listen`)을 분리해 supertest로 직접 호출한다 (`gcp-task-reminder`와 동일)
 
@@ -464,6 +469,6 @@ gcp-yt-fetcher/
 * **Pub/Sub 구독자 권한 재인증:** `gcloud auth application-default login`으로 발급한 ADC는 만료되거나 로그아웃되면 워커가 조용히 실패할 수 있다. 워커 로그에 인증 오류가 보이면 재로그인한다
 * **YouTube 페이지 구조 변경 리스크:** `@handle`, `/c/`, `/user/` 형태의 채널 ID 추출은 YouTube 비공식 페이지 구조 파싱에 의존하므로 추후 깨질 수 있다. 깨지면 `/channel/UC...` 형태의 정식 URL로 등록하는 우회 경로를 항상 열어둔다
 * **WIF 풀 재사용 주의:** `gcp-task-reminder`가 만든 WIF 풀/provider를 재사용할 경우, 두 저장소의 `github.tf`가 같은 리소스를 서로 다르게 정의하면 `terraform apply`끼리 state 충돌이 날 수 있다. 신규 provider를 추가하는 쪽으로 설계해 기존 리소스를 건드리지 않는다
-* **Firestore 비용:** 무료 한도(저장 1GiB, 읽기/쓰기/삭제 일 수만 건) 내에서 개인 프로젝트 규모로는 사실상 무료다. RSS 폴링 주기(30분)와 채널 수가 늘어나면 읽기 횟수를 주기적으로 점검한다
+* **Firestore 비용:** 무료 한도(저장 1GiB, 읽기/쓰기/삭제 일 수만 건) 내에서 개인 프로젝트 규모로는 사실상 무료다. 폴링 주기(30분)와 채널 수가 늘어나면 읽기 횟수를 주기적으로 점검한다 (YouTube Data API 할당량도 함께: 채널당 1유닛/회)
 * **로컬 워커 갱신:** `worker/` 코드를 고친 뒤에는 각 Mac에서 수동으로 `git pull` → `launchctl kickstart -k <label>`로 데몬을 재시작해야 반영된다. CI/CD가 자동으로 배포해주지 않는다
 * **비용:** Cloud Run(요청 기반, 최소 인스턴스 0), Pub/Sub(월 10GiB 무료), Cloud Scheduler(3개 작업까지 무료), Firestore, Artifact Registry(0.5GB 무료, 정리 정책으로 최근 5개만 유지) 범위에서 사실상 무료다

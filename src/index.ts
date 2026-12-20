@@ -5,9 +5,9 @@ import { createGoogleIdTokenVerifier } from './auth/oidc.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
 import { createChannelResolver } from './services/channel-resolver.service.js';
 import { createFirestoreChannelService } from './services/channel.service.js';
+import { createYoutubeFeedService } from './services/feed.service.js';
 import { createPollService } from './services/poll.service.js';
 import { createPubSubPublishService } from './services/pubsub.service.js';
-import { createRssService } from './services/rss.service.js';
 import { createFirestoreVideoService } from './services/video.service.js';
 import { createCallbackHandler } from './telegram/callbacks.js';
 import { createTelegramClient } from './telegram/client.js';
@@ -30,15 +30,15 @@ const pubsub = new PubSub({ projectId: config.gcpProjectId });
 
 const channels = createFirestoreChannelService(db);
 const videos = createFirestoreVideoService(db);
-const rss = createRssService();
+const feed = createYoutubeFeedService({ apiKey: config.youtubeApiKey });
 const telegram = createTelegramClient({ botToken: config.telegramBotToken, chatId: config.telegramChatId });
 const publisher = createPubSubPublishService(pubsub, config.pubsubTopic);
 
 const app = createApp({
   config,
-  poll: createPollService({ channels, videos, rss, telegram }),
+  poll: createPollService({ channels, videos, feed, telegram }),
   verifier: createGoogleIdTokenVerifier(),
-  commands: createCommandHandler({ channels, resolver: createChannelResolver(), rss, publisher, telegram }),
+  commands: createCommandHandler({ channels, resolver: createChannelResolver(), feed, publisher, telegram }),
   callbacks: createCallbackHandler({ videos, publisher, telegram }),
   telegram,
 });

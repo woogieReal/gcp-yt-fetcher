@@ -24,6 +24,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     telegramChatId: CHAT_ID,
     telegramBotToken: '123456:token',
     telegramWebhookSecret: WEBHOOK_SECRET,
+    youtubeApiKey: 'youtube-api-key',
     skipPollAuth: false,
     ...overrides,
   };

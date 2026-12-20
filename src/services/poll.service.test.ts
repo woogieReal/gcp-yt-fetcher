@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi, type Mocked } from 'vitest';
 import type { TelegramClient } from '../telegram/client.js';
 import type { Channel, ChannelService } from './channel.service.js';
 import { createPollService } from './poll.service.js';
-import { RssError, type FeedVideo, type RssService } from './rss.service.js';
+import { FeedError, type FeedService, type FeedVideo } from './feed.service.js';
 import type { VideoService } from './video.service.js';
 
 const ADDED_AT = new Date('2026-12-10T00:00:00Z');
@@ -31,8 +31,8 @@ function setup(channelList: Channel[], feeds: Record<string, FeedVideo[] | Error
       claimed.delete(id);
     }),
   };
-  const rss: Mocked<RssService> = {
-    fetchFeed: vi.fn<RssService['fetchFeed']>(async (id) => {
+  const feed: Mocked<Pick<FeedService, 'fetchFeed'>> = {
+    fetchFeed: vi.fn<FeedService['fetchFeed']>(async (id) => {
       const feed = feeds[id];
       if (feed instanceof Error) throw feed;
       return { title: `title-${id}`, videos: feed ?? [] };
@@ -41,8 +41,8 @@ function setup(channelList: Channel[], feeds: Record<string, FeedVideo[] | Error
   const telegram: Mocked<Pick<TelegramClient, 'sendVideoApproval'>> = {
     sendVideoApproval: vi.fn<TelegramClient['sendVideoApproval']>().mockResolvedValue(),
   };
-  const service = createPollService({ channels, videos, rss, telegram });
-  return { service, channels, videos, rss, telegram };
+  const service = createPollService({ channels, videos, feed, telegram });
+  return { service, channels, videos, feed, telegram };
 }
 
 beforeEach(() => {
@@ -80,10 +80,10 @@ describe('createPollService', () => {
     expect(telegram.sendVideoApproval.mock.calls.map(([v]) => v.videoId)).toEqual(['earlier', 'later']);
   });
 
-  it('RSS 조회에 실패한 채널만 건너뛰고 나머지 채널은 계속 처리한다', async () => {
+  it('피드 조회에 실패한 채널만 건너뛰고 나머지 채널은 계속 처리한다', async () => {
     const { service, telegram } = setup([channel('UC1'), channel('UC2'), channel('UC3')], {
       UC1: [video('a', 'UC1', '2026-12-15T00:00:00Z')],
-      UC2: new RssError('RSS 조회 실패 (status 404)'),
+      UC2: new FeedError('YouTube API playlistItems 실패 (status 404, playlistNotFound)', 404),
       UC3: [video('c', 'UC3', '2026-12-15T00:00:00Z')],
     });
     const result = await service.poll();
@@ -112,13 +112,13 @@ describe('createPollService', () => {
   });
 
   it('채널 목록 조회 실패는 그대로 던진다 (→ 500, Scheduler 재시도)', async () => {
-    const { service, channels, rss } = setup([], {});
+    const { service, channels, feed } = setup([], {});
     channels.list.mockRejectedValue(new Error('firestore unavailable'));
     await expect(service.poll()).rejects.toThrow('firestore unavailable');
-    expect(rss.fetchFeed).not.toHaveBeenCalled();
+    expect(feed.fetchFeed).not.toHaveBeenCalled();
   });
 
-  it('임시 제목(채널 ID)으로 등록된 채널은 RSS 제목으로 갱신하고 알림에도 쓴다', async () => {
+  it('임시 제목(채널 ID)으로 등록된 채널은 피드의 채널 제목으로 갱신하고 알림에도 쓴다', async () => {
     const { service, channels, telegram } = setup([channel('UC1', 'UC1')], {
       UC1: [video('a', 'UC1', '2026-12-15T00:00:00Z')],
     });
@@ -138,8 +138,8 @@ describe('createPollService', () => {
   });
 
   it('채널이 없으면 아무것도 하지 않는다', async () => {
-    const { service, rss } = setup([], {});
+    const { service, feed } = setup([], {});
     expect(await service.poll()).toEqual({ channels: 0, newVideos: 0, failedChannels: 0, failedNotifications: 0 });
-    expect(rss.fetchFeed).not.toHaveBeenCalled();
+    expect(feed.fetchFeed).not.toHaveBeenCalled();
   });
 });

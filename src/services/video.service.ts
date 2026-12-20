@@ -1,5 +1,5 @@
 import { FieldValue, Timestamp, type Firestore } from '@google-cloud/firestore';
-import type { FeedVideo } from './rss.service.js';
+import type { FeedVideo } from './feed.service.js';
 
 export const VIDEOS_COLLECTION = 'videos';
 

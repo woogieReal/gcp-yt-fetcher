@@ -6,7 +6,7 @@ GCP Cloud Pub/Sub 기반으로 텔레그램 승인 이벤트를 비동기 큐로
 | 영역 | 위치 | 설명 |
 |---|---|---|
 | 인프라 | `terraform/` | Firestore, Pub/Sub, Cloud Run, Cloud Scheduler, IAM, Secret Manager 등 |
-| 제어 서버 | `src/` | TypeScript/Express. RSS 폴링(`/poll`), 텔레그램 Webhook(`/webhook`), `/health` |
+| 제어 서버 | `src/` | TypeScript/Express. 신규 영상 폴링(`/poll`, YouTube Data API), 텔레그램 Webhook(`/webhook`), `/health` |
 | 로컬 워커 | `worker/` | Python/yt-dlp. Pub/Sub 구독 → 다운로드 → Google Drive 동기화 폴더 저장 |
 
 설계 상세는 [`docs/blueprint.md`](docs/blueprint.md)를 참고한다.
@@ -30,11 +30,12 @@ gcloud config set project woogie-sandbox-gcp
 cp .env.example .env
 ```
 
-비밀값 두 개는 Secret Manager에서 조회해 `.env`에 채운다.
+비밀값 세 개는 Secret Manager에서 조회해 `.env`에 채운다.
 
 ```bash
 gcloud secrets versions access latest --secret=yt-fetcher-telegram-bot-token   # TELEGRAM_BOT_TOKEN
 gcloud secrets versions access latest --secret=telegram-webhook-secret         # TELEGRAM_WEBHOOK_SECRET
+gcloud secrets versions access latest --secret=yt-fetcher-youtube-api-key      # YOUTUBE_API_KEY
 ```
 
 필수 환경 변수가 하나라도 비어 있으면 서버는 누락된 변수 이름을 출력하고 종료한다.
@@ -122,3 +123,37 @@ tail -f ~/Library/Logs/ytfetcher-worker.log
 ```bash
 .venv/bin/pytest
 ```
+
+## 인프라 적용 (Terraform)
+
+`terraform apply`는 비밀값 두 개를 환경 변수로 받는다 (값은 write-only로 Secret Manager에 들어가고 state에 남지 않는다).
+
+```bash
+cd terraform
+export TF_VAR_telegram_bot_token="$(gcloud secrets versions access latest --secret=yt-fetcher-telegram-bot-token)"
+export TF_VAR_youtube_api_key="$(gcloud secrets versions access latest --secret=yt-fetcher-youtube-api-key)"
+terraform plan
+terraform apply
+```
+
+값을 바꿀 때만 새 값과 함께 `-var=telegram_bot_token_version=2`(또는 `youtube_api_key_version`)처럼 버전을 올린다.
+
+### YouTube Data API 키 최초 발급 (1회)
+
+신규 영상 감지는 공식 YouTube Data API v3를 쓴다 (공개 RSS는 2026-12-20 기준 요청의 70~80%가 503). 키는 YouTube Data API로만 제한해 발급한다.
+
+```bash
+gcloud services enable apikeys.googleapis.com youtube.googleapis.com
+# create는 --format과 무관하게 결과(keyString 포함)를 출력하므로 출력을 버리고, UID는 list로 조회한다
+gcloud services api-keys create --display-name=yt-fetcher-youtube \
+  --api-target=service=youtube.googleapis.com >/dev/null 2>&1
+gcloud services api-keys list --filter='displayName=yt-fetcher-youtube' --format='value(uid)'
+```
+
+최초 apply에서는 Secret Manager에 아직 키가 없으므로 위의 `TF_VAR_youtube_api_key`를 발급한 키에서 가져온다.
+
+```bash
+export TF_VAR_youtube_api_key="$(gcloud services api-keys get-key-string <UID> --format='value(keyString)')"
+```
+
+apply하면 키가 Secret Manager(`yt-fetcher-youtube-api-key`)에 저장되고 Cloud Run에 `YOUTUBE_API_KEY`로 주입된다. 할당량은 무료 일 10,000유닛이며 폴링은 채널당 1유닛(12채널 × 48회 ≈ 576유닛/일)이다.

@@ -1,5 +1,5 @@
 import axios, { type AxiosInstance } from 'axios';
-import type { FeedVideo } from '../services/rss.service.js';
+import type { FeedVideo } from '../services/feed.service.js';
 
 /** 인라인 버튼 callback_data. task 4의 콜백 처리가 이 형식을 파싱한다 (Telegram 제한 64바이트). */
 export const CALLBACK_APPROVE = 'approve';

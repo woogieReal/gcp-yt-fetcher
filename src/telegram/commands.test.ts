@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi, type Mocked } from 'vitest';
 import { ResolveError, type ChannelResolver } from '../services/channel-resolver.service.js';
 import type { Channel, ChannelService } from '../services/channel.service.js';
 import type { PublishService } from '../services/pubsub.service.js';
-import { RssError, type RssService } from '../services/rss.service.js';
+import { FeedError, type FeedService } from '../services/feed.service.js';
 import type { TelegramClient } from './client.js';
 import { createCommandHandler, HELP_TEXT } from './commands.js';
 
@@ -26,8 +26,8 @@ function setup(existing: Channel[] = []) {
       .fn<ChannelResolver['resolveVideo']>()
       .mockImplementation(async (videoId) => ({ videoId, channelId: CH, title: 'Video title' })),
   };
-  const rss: Mocked<Pick<RssService, 'fetchFeed'>> = {
-    fetchFeed: vi.fn<RssService['fetchFeed']>().mockResolvedValue({ title: 'Google for Developers', videos: [] }),
+  const feed: Mocked<Pick<FeedService, 'getChannel'>> = {
+    getChannel: vi.fn<FeedService['getChannel']>().mockResolvedValue({ title: 'Google for Developers' }),
   };
   const publisher: Mocked<PublishService> = {
     publishDownload: vi.fn<PublishService['publishDownload']>().mockResolvedValue('msg-1'),
@@ -35,9 +35,9 @@ function setup(existing: Channel[] = []) {
   const telegram: Mocked<Pick<TelegramClient, 'sendMessage'>> = {
     sendMessage: vi.fn<TelegramClient['sendMessage']>().mockResolvedValue(),
   };
-  const handler = createCommandHandler({ channels, resolver, rss, publisher, telegram });
+  const handler = createCommandHandler({ channels, resolver, feed, publisher, telegram });
   const lastReply = () => telegram.sendMessage.mock.calls.at(-1)?.[0];
-  return { handler, channels, resolver, rss, publisher, telegram, lastReply, store };
+  return { handler, channels, resolver, feed, publisher, telegram, lastReply, store };
 }
 
 beforeEach(() => {
@@ -51,11 +51,11 @@ describe('/add', () => {
     ['/c/ URL', 'https://www.youtube.com/c/GoogleDevelopers', { kind: 'channelPage', path: '/c/GoogleDevelopers' }],
     ['/user/ URL', 'https://www.youtube.com/user/GoogleDevelopers', { kind: 'channelPage', path: '/user/GoogleDevelopers' }],
     ['영상 URL', 'https://youtu.be/Qk0JZ5ca6oU', { kind: 'video', videoId: 'Qk0JZ5ca6oU' }],
-  ])('%s에서 채널 ID를 찾아 RSS 제목으로 등록한다', async (_name, input, target) => {
-    const { handler, channels, resolver, rss, lastReply } = setup();
+  ])('%s에서 채널 ID를 찾아 YouTube API 채널 제목으로 등록한다', async (_name, input, target) => {
+    const { handler, channels, resolver, feed, lastReply } = setup();
     await handler.handle(`/add ${input}`);
     expect(resolver.resolveChannelId).toHaveBeenCalledWith(target);
-    expect(rss.fetchFeed).toHaveBeenCalledWith(CH);
+    expect(feed.getChannel).toHaveBeenCalledWith(CH);
     expect(channels.add).toHaveBeenCalledWith({ channelId: CH, title: 'Google for Developers' });
     expect(lastReply()).toContain('✅ 감시 채널 추가: Google for Developers');
   });
@@ -90,17 +90,17 @@ describe('/add', () => {
     expect(channels.add).not.toHaveBeenCalled();
   });
 
-  it('RSS 피드가 없는 채널(404)은 등록하지 않는다', async () => {
-    const { handler, rss, channels, lastReply } = setup();
-    rss.fetchFeed.mockRejectedValue(new RssError('RSS 조회 실패 (status 404)', 404));
+  it('YouTube API에 없는 채널은 등록하지 않는다', async () => {
+    const { handler, feed, channels, lastReply } = setup();
+    feed.getChannel.mockResolvedValue(undefined);
     await handler.handle(`/add ${CH}`);
-    expect(lastReply()).toBe(`⚠️ 이 채널의 RSS 피드가 없어 등록하지 않았습니다 (${CH}).`);
+    expect(lastReply()).toBe(`⚠️ 존재하지 않는 채널이라 등록하지 않았습니다 (${CH}).`);
     expect(channels.add).not.toHaveBeenCalled();
   });
 
-  it('RSS 일시 장애(503 등)면 채널 ID를 임시 제목으로 등록하고 안내한다', async () => {
-    const { handler, rss, channels, lastReply } = setup();
-    rss.fetchFeed.mockRejectedValue(new RssError('RSS 조회 실패 (status 503, 4회 시도)', 503));
+  it('YouTube API 일시 장애(503 등)면 채널 ID를 임시 제목으로 등록하고 안내한다', async () => {
+    const { handler, feed, channels, lastReply } = setup();
+    feed.getChannel.mockRejectedValue(new FeedError('YouTube API channels 실패 (status 503, 4회 시도)', 503));
     await handler.handle('/add https://youtu.be/dQw4w9WgXcQ');
     expect(channels.add).toHaveBeenCalledWith({ channelId: CH, title: CH });
     expect(lastReply()).toContain(`✅ 감시 채널 추가: ${CH}`);

@@ -6,7 +6,7 @@ import {
 } from '../services/channel-resolver.service.js';
 import type { ChannelService } from '../services/channel.service.js';
 import type { PublishService } from '../services/pubsub.service.js';
-import { RssError, type RssService } from '../services/rss.service.js';
+import { FeedError, type FeedService } from '../services/feed.service.js';
 import { videoUrl, type TelegramClient } from './client.js';
 
 export const HELP_TEXT = [
@@ -26,12 +26,12 @@ export interface CommandHandler {
 export interface CommandDeps {
   channels: ChannelService;
   resolver: ChannelResolver;
-  rss: Pick<RssService, 'fetchFeed'>;
+  feed: Pick<FeedService, 'getChannel'>;
   publisher: PublishService;
   telegram: Pick<TelegramClient, 'sendMessage'>;
 }
 
-export function createCommandHandler({ channels, resolver, rss, publisher, telegram }: CommandDeps): CommandHandler {
+export function createCommandHandler({ channels, resolver, feed, publisher, telegram }: CommandDeps): CommandHandler {
   const reply = (text: string) => telegram.sendMessage(text);
 
   async function add(arg: string): Promise<void> {
@@ -56,24 +56,25 @@ export function createCommandHandler({ channels, resolver, rss, publisher, teleg
       return;
     }
 
-    // 채널 제목은 공식 RSS에서 가져온다. RSS가 없는 채널(404)은 감시할 수 없으므로 등록하지 않는다.
-    // YouTube RSS의 일시 장애(503 등)는 재시도 후에도 실패하면 채널 ID를 임시 제목으로 등록하고, 다음 폴링에서 갱신한다.
+    // 채널 존재와 제목은 YouTube Data API(channels.list)로 확인한다. 없는 채널은 감시할 수 없으므로 등록하지 않는다.
+    // API 일시 장애는 재시도 후에도 실패하면 채널 ID를 임시 제목으로 등록하고, 다음 폴링에서 갱신한다.
     let title = channelId;
     let titlePending = false;
     try {
-      title = (await rss.fetchFeed(channelId)).title || channelId;
-    } catch (err) {
-      if (!(err instanceof RssError)) throw err;
-      if (err.isNotFound) {
-        await reply(`⚠️ 이 채널의 RSS 피드가 없어 등록하지 않았습니다 (${channelId}).`);
+      const channel = await feed.getChannel(channelId);
+      if (!channel) {
+        await reply(`⚠️ 존재하지 않는 채널이라 등록하지 않았습니다 (${channelId}).`);
         return;
       }
-      console.error(`webhook: 채널 ${channelId} RSS 일시 조회 실패, 임시 제목으로 등록: ${err.message}`);
+      title = channel.title || channelId;
+    } catch (err) {
+      if (!(err instanceof FeedError)) throw err;
+      console.error(`webhook: 채널 ${channelId} 조회 실패, 임시 제목으로 등록: ${err.message}`);
       titlePending = true;
     }
 
     if (await channels.add({ channelId, title })) {
-      const note = titlePending ? '\n(YouTube RSS 일시 오류로 채널명은 다음 폴링 때 갱신됩니다)' : '';
+      const note = titlePending ? '\n(YouTube 조회 일시 오류로 채널명은 다음 폴링 때 갱신됩니다)' : '';
       await reply(`✅ 감시 채널 추가: ${title}\n지금 이후 올라오는 영상부터 알려드립니다.${note}`);
     } else {
       await reply(`ℹ️ 이미 감시 중인 채널입니다: ${title}`);

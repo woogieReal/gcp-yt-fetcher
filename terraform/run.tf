@@ -62,6 +62,15 @@ resource "google_cloud_run_v2_service" "api" {
           }
         }
       }
+      env {
+        name = "YOUTUBE_API_KEY"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.youtube_api_key.secret_id
+            version = "latest"
+          }
+        }
+      }
     }
   }
 
@@ -85,6 +94,7 @@ resource "google_cloud_run_v2_service" "api" {
     google_project_service.this["run.googleapis.com"],
     google_secret_manager_secret_version.telegram_bot_token,
     google_secret_manager_secret_version.telegram_webhook_secret,
+    google_secret_manager_secret_version.youtube_api_key,
     google_secret_manager_secret_iam_member.api,
   ]
 }

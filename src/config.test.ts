@@ -10,6 +10,7 @@ const validEnv = {
   TELEGRAM_CHAT_ID: '1234',
   TELEGRAM_BOT_TOKEN: '123456:secret-token-value',
   TELEGRAM_WEBHOOK_SECRET: 'webhook-secret-value',
+  YOUTUBE_API_KEY: 'AIza-youtube-key-value',
 };
 
 describe('loadConfig', () => {
@@ -26,6 +27,7 @@ describe('loadConfig', () => {
       telegramChatId: '1234',
       telegramBotToken: '123456:secret-token-value',
       telegramWebhookSecret: 'webhook-secret-value',
+      youtubeApiKey: 'AIza-youtube-key-value',
       skipPollAuth: false,
     });
   });
@@ -36,9 +38,9 @@ describe('loadConfig', () => {
     expect(() => loadConfig(env)).toThrow(/TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET/);
   });
 
-  it('환경 변수가 하나도 없으면 필수 8개를 모두 알려준다', () => {
+  it('환경 변수가 하나도 없으면 필수 9개를 모두 알려준다', () => {
     expect(() => loadConfig({})).toThrow(
-      'GCP_PROJECT_ID, GCP_LOCATION, PUBSUB_TOPIC, SERVICE_URL, SCHEDULER_INVOKER_SA_EMAIL, TELEGRAM_CHAT_ID, TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET',
+      'GCP_PROJECT_ID, GCP_LOCATION, PUBSUB_TOPIC, SERVICE_URL, SCHEDULER_INVOKER_SA_EMAIL, TELEGRAM_CHAT_ID, TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET, YOUTUBE_API_KEY',
     );
   });
 

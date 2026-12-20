@@ -19,7 +19,7 @@ export interface AppDeps {
 
 /**
  * Express 앱을 만든다. 서버 기동(listen)은 index.ts가 담당해 테스트에서 supertest로 직접 호출할 수 있게 한다.
- * 외부 연동(Firestore, Telegram, RSS, 토큰 검증)은 모두 주입받아 테스트에서 mock으로 바꾼다.
+ * 외부 연동(Firestore, Telegram, YouTube, 토큰 검증)은 모두 주입받아 테스트에서 mock으로 바꾼다.
  */
 export function createApp({ config, poll, verifier, commands, callbacks, telegram }: AppDeps) {
   const app = express();

@@ -16,7 +16,7 @@ export interface ChannelService {
   add(channel: { channelId: string; title: string }): Promise<boolean>;
   /** 삭제했으면 true, 없던 채널이면 false. */
   remove(channelId: string): Promise<boolean>;
-  /** 임시 제목(채널 ID)으로 등록된 채널의 제목을 RSS 제목으로 바꾼다. */
+  /** 임시 제목(채널 ID)으로 등록된 채널의 제목을 피드의 채널 제목으로 바꾼다. */
   updateTitle(channelId: string, title: string): Promise<void>;
 }
 
