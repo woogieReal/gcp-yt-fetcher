@@ -60,9 +60,11 @@ npm run dev:relay           # 터미널 2 (getUpdates → http://localhost:8080/
 봇과 처음 대화한다면 텔레그램에서 먼저 `/start`를 보내야 봇이 메시지를 보낼 수 있다.
 로컬에서 `/poll`은 `SKIP_POLL_AUTH=true`(development 전용)일 때 `curl -X POST localhost:8080/poll`로 호출한다.
 
-### 4. 운영 Webhook 등록
+### 4. 배포와 운영 Webhook
 
-배포 후 Cloud Run이 실제 앱을 서비스할 때 한 번 실행한다 (`.env`의 `SERVICE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` 사용).
+`main`에 제어 서버 관련 파일(`src/`, `package*.json`, `tsconfig*.json`, `vitest.config.ts`, `Dockerfile`, `.dockerignore`, 워크플로)이 push되면 GitHub Actions(`.github/workflows/deploy.yml`)가 typecheck·test 후 이미지를 빌드해 Cloud Run에 배포하고 스모크 테스트를 한다. 인증은 WIF(서비스 계정 키 없음)이며, `worker/`·`docs/`·`terraform/`만 바뀐 push는 배포하지 않는다. 수동 실행은 `gh workflow run deploy.yml`.
+
+운영 Webhook은 첫 배포 후 한 번 등록했다 (`.env`의 `SERVICE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` 사용). 운영 Webhook이 등록된 동안에는 로컬 relay(`npm run dev:relay`)를 쓸 수 없으니, 로컬 검증이 필요하면 해제 후 끝나면 다시 등록한다.
 
 ```bash
 npm run webhook:set      # setWebhook + 명령어 메뉴

@@ -390,6 +390,12 @@ gcp-yt-fetcher/
 * **Dockerfile**: `deps` → `dev`(compose) → `build` → `runtime` 멀티 스테이지, `node:22-slim`, 비root 사용자
 * **compose.yaml**: `src/`만 마운트. 에뮬레이터는 쓰지 않는다(task 3 결정). 자동 테스트는 서비스 인터페이스를 mock으로 대체하고, 수동 검증은 실제 Firestore에 테스트 데이터를 넣고 검증 후 정리한다
 * **`.github/workflows/deploy.yml`**: 트리거 경로를 `src/`, `test/`, `package*.json`, `Dockerfile`, 워크플로 파일로 한정해 `worker/` 변경으로는 배포가 돌지 않게 한다. 나머지(WIF 인증, 이미지 빌드·푸시, `gcloud run deploy`, 스모크 테스트)는 `gcp-task-reminder`와 동일
+  * (task 6 확정) 트리거 경로: `src/**`, `package.json`, `package-lock.json`, `tsconfig.json`, `tsconfig.build.json`, `vitest.config.ts`, `Dockerfile`, `.dockerignore`, 워크플로 파일 (테스트는 `src/` 안에 있어 별도 `test/` 없음. `scripts/`는 이미지에 들어가지 않아 제외)
+  * 단계: checkout v7 → setup-node v7(Node 22, npm 캐시) → `npm ci` → typecheck → test → auth v3(WIF) → setup-gcloud v3 → 빌드·푸시(태그 = 커밋 SHA, provenance/SBOM 끔) → `gcloud run deploy`(이미지만 교체) → 스모크 테스트
+  * 스모크 테스트: `GET /health` 200, 토큰 없는 `POST /poll` **401**(운영에서 `SKIP_POLL_AUTH` 우회가 꺼져 있는지), Secret Token 없는 `POST /webhook` 200(무시)
+  * 워크플로는 이미지만 교체하므로 배포 후에도 `terraform plan`은 변경 없음이어야 한다 (환경 변수·시크릿·SA·공개 범위는 Terraform 소유)
+* **운영 Webhook 등록:** 첫 배포 후 `npm run webhook:set`을 한 번 실행한다(task 6에서 실행 완료). 이후 배포에서는 URL이 같으므로 다시 할 필요가 없다. 운영 Webhook이 등록된 동안에는 로컬 `npm run dev:relay`를 쓸 수 없다
+* **unhandled rejection 방어 (task 6 발견):** Google 클라이언트 라이브러리는 인증 정보 로드 실패 시 내부 Promise를 거부해 Node 기본 동작으로 프로세스가 종료된다. `src/index.ts`에서 로그만 남기고 요청 쪽 오류 처리(500)에 맡긴다
 
 **로컬 워커 배포(갱신)는 CI/CD 대상이 아니다.** `worker/` 코드를 수정한 뒤에는 각 Mac에서 수동으로 `git pull` 후 `launchctl kickstart -k`로 데몬을 재시작한다.
 
