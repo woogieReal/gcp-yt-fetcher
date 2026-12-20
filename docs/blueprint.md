@@ -145,17 +145,19 @@ gcp-yt-fetcher/
 │   ├── index.ts                 # 설정 로드, 서버 기동(listen)
 │   ├── app.ts                   # Express 앱 생성 함수 (테스트에서 직접 호출)
 │   ├── config.ts                # 환경 변수 로드·검증
+│   ├── auth/
+│   │   └── oidc.ts              # /poll Scheduler OIDC 토큰 검증 (ID 토큰 검증기 + 미들웨어)
 │   ├── routes/
 │   │   ├── poll.routes.ts       # /poll (Scheduler → RSS 폴링 트리거)
-│   │   ├── webhook.routes.ts    # /webhook (Telegram)
-│   │   └── health.routes.ts     # /health
+│   │   └── webhook.routes.ts    # /webhook (Telegram)  ※ /health는 app.ts에 직접 정의
 │   ├── telegram/
 │   │   ├── auth.ts              # Secret Token 검증, Chat ID 화이트리스트
 │   │   ├── commands.ts          # /add, /list, /remove, 영상 링크 단축 등록
 │   │   ├── callbacks.ts         # 인라인 버튼(승인/무시) 처리
 │   │   └── client.ts            # sendMessage, editMessageText, answerCallbackQuery
 │   ├── services/
-│   │   ├── rss.service.ts       # RSS 조회·파싱, 신규 영상 선별
+│   │   ├── rss.service.ts       # RSS 조회·파싱
+│   │   ├── poll.service.ts      # 채널 순회 → 신규 영상 선별 → 승인 요청 발송
 │   │   ├── channel-resolver.service.ts  # URL → 채널 ID 추출
 │   │   ├── channel.service.ts   # Firestore channels CRUD
 │   │   ├── video.service.ts     # Firestore videos 기록·상태 관리
@@ -205,7 +207,7 @@ gcp-yt-fetcher/
 | 6 | `cicd-pipeline` | Phase 6, GitHub 저장소 설정 | `main` push 후 Actions 성공, 새 리비전 배포 확인 | 워크플로 트리거 경로를 `src/`, `test/` 등 제어 서버 관련 파일로 한정(`worker/` 변경은 트리거하지 않음) |
 | 7 | `deploy-verification` | 7장 시나리오 | 운영 환경 E2E 성공 (RSS 감지 → 승인 → 두 Mac 중 하나가 다운로드 → Drive 반영 → iOS 재생) | - |
 
-**진행 상태:** task 1(`gcp-infra-terraform`) 완료 (2026-12-18, PASS). GCP 인프라(Firestore, Pub/Sub, Cloud Run, Cloud Scheduler, IAM, Secret Manager, Artifact Registry, GitHub WIF) 34개 리소스 배포 완료. task 2(`project-init`) 완료 (2026-12-20, PASS). 제어 서버 골격(`config.ts`, `/health`), vitest·supertest 테스트, Dockerfile·compose 로컬 개발 환경 구성. 다음은 task 3(`rss-detector`). 각 task의 작업계획·검증결과·작업내역은 `docs/{n}_{name}/`에 있다.
+**진행 상태:** task 1(`gcp-infra-terraform`) 완료 (2026-12-18, PASS). GCP 인프라(Firestore, Pub/Sub, Cloud Run, Cloud Scheduler, IAM, Secret Manager, Artifact Registry, GitHub WIF) 34개 리소스 배포 완료. task 2(`project-init`) 완료 (2026-12-20, PASS). 제어 서버 골격(`config.ts`, `/health`), vitest·supertest 테스트, Dockerfile·compose 로컬 개발 환경 구성. task 3(`rss-detector`) 완료 (2026-12-20, PASS). `/poll`(Scheduler OIDC 검증) → RSS 신규 영상 감지 → Firestore `pending_approval` 기록 → 텔레그램 승인 요청 발송. 다음은 task 4(`telegram-bot`). 각 task의 작업계획·검증결과·작업내역은 `docs/{n}_{name}/`에 있다.
 
 **task 진행 규칙** (`gcp-task-reminder`와 동일)
 * **순서 제약:** task 6(`cicd-pipeline`)은 반드시 task 4(`telegram-bot`) 이후 진행한다. task 3의 `/poll`은 인증 없이 로컬에서만 호출해 검증한다.
@@ -318,6 +320,11 @@ gcp-yt-fetcher/
 **RSS 폴링 (`rss.service.ts`)**
 * 등록된 모든 채널의 RSS 피드를 순회 조회, Atom 피드의 `<entry><yt:videoId>`를 Firestore 기존 ID와 대조
 * 신규 영상마다 `videos` 문서를 `status: pending_approval`로 생성하고 텔레그램 발송
+* (task 3 결정) 채널의 `addedAt` 이후 게시된 영상만 신규 후보로 본다. RSS가 최근 15개를 돌려주므로 채널 추가 직후 과거 영상이 한꺼번에 알림으로 오는 것을 막고, 이전 영상은 Firestore 조회도 하지 않는다
+* (task 3 결정) `videos/{videoId}`를 `create()`로 먼저 선점한 뒤 발송한다. 폴링이 겹쳐도 한쪽만 발송하며, 발송 실패 시 문서를 삭제해 다음 폴링에서 재시도한다
+* (task 3 결정) 채널은 순차 조회(요청당 타임아웃 10초)하고 인위적 지연은 두지 않는다. 조회 실패 채널만 건너뛰고 나머지는 계속 처리하며, 채널 목록 조회 실패는 `500`으로 응답해 Scheduler가 재시도한다
+* 인라인 버튼 `callback_data`: `approve:<videoId>` / `ignore:<videoId>` (task 4 콜백 처리가 파싱)
+* **봇 대화 시작 필요:** 텔레그램 봇은 사용자가 먼저 `/start`하지 않으면 메시지를 보낼 수 없다(`400 chat not found`). Phase 0에서 봇 생성 후 반드시 대화를 시작해 둔다
 
 **채널 ID 추출 (`channel-resolver.service.ts`)**
 * `/channel/UC...` 형태는 URL에서 바로 추출
@@ -354,7 +361,7 @@ gcp-yt-fetcher/
 `gcp-task-reminder`와 동일한 패턴을 그대로 적용하되 범위를 제어 서버(`src/`)로 한정한다.
 
 * **Dockerfile**: `deps` → `dev`(compose) → `build` → `runtime` 멀티 스테이지, `node:22-slim`, 비root 사용자
-* **compose.yaml**: `src/`만 마운트. 로컬 테스트용 Firestore/Pub/Sub 에뮬레이터 사용 여부는 task 3에서 결정(개인 프로젝트 규모상 실제 리소스를 직접 쓰고 테스트 데이터는 수동 정리해도 무방)
+* **compose.yaml**: `src/`만 마운트. 에뮬레이터는 쓰지 않는다(task 3 결정). 자동 테스트는 서비스 인터페이스를 mock으로 대체하고, 수동 검증은 실제 Firestore에 테스트 데이터를 넣고 검증 후 정리한다
 * **`.github/workflows/deploy.yml`**: 트리거 경로를 `src/`, `test/`, `package*.json`, `Dockerfile`, 워크플로 파일로 한정해 `worker/` 변경으로는 배포가 돌지 않게 한다. 나머지(WIF 인증, 이미지 빌드·푸시, `gcloud run deploy`, 스모크 테스트)는 `gcp-task-reminder`와 동일
 
 **로컬 워커 배포(갱신)는 CI/CD 대상이 아니다.** `worker/` 코드를 수정한 뒤에는 각 Mac에서 수동으로 `git pull` 후 `launchctl kickstart -k`로 데몬을 재시작한다.

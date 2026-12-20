@@ -1,14 +1,20 @@
 import express, { type ErrorRequestHandler } from 'express';
+import { requirePollAuth, type IdTokenVerifier } from './auth/oidc.js';
 import type { Config } from './config.js';
+import { pollRouter } from './routes/poll.routes.js';
+import type { PollService } from './services/poll.service.js';
 
 export interface AppDeps {
   config: Config;
+  poll: PollService;
+  verifier: IdTokenVerifier;
 }
 
 /**
  * Express 앱을 만든다. 서버 기동(listen)은 index.ts가 담당해 테스트에서 supertest로 직접 호출할 수 있게 한다.
+ * 외부 연동(Firestore, Telegram, RSS, 토큰 검증)은 모두 주입받아 테스트에서 mock으로 바꾼다.
  */
-export function createApp(_deps: AppDeps) {
+export function createApp({ config, poll, verifier }: AppDeps) {
   const app = express();
   app.disable('x-powered-by');
 
@@ -16,6 +22,17 @@ export function createApp(_deps: AppDeps) {
   app.get('/health', (_req, res) => {
     res.status(200).json({ status: 'ok' });
   });
+
+  app.use(
+    '/poll',
+    requirePollAuth({
+      verifier,
+      audience: config.serviceUrl,
+      invokerEmail: config.schedulerInvokerSaEmail,
+      skip: config.skipPollAuth,
+    }),
+    pollRouter(poll),
+  );
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not Found' });
