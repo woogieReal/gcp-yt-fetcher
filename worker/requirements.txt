@@ -1,0 +1,4 @@
+yt-dlp[default]>=2026.08.19
+google-cloud-pubsub>=2.27
+requests>=2.32
+python-dotenv>=1.0

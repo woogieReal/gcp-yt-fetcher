@@ -167,14 +167,16 @@ gcp-yt-fetcher/
 │   │   └── helpers.ts           # 테스트 공용 헬퍼 (testConfig, makeTestApp)
 │   └── **/*.test.ts             # 테스트는 대상 파일 옆에 둔다 (예: config.test.ts). 빌드(tsconfig.build.json)에서 제외
 ├── worker/
-│   ├── requirements.txt
-│   ├── main.py                  # Pub/Sub Pull 루프, 데몬 엔트리포인트
-│   ├── downloader.py            # yt-dlp 다운로드 (yt-music-downloader 패턴 포팅)
+│   ├── requirements.txt         # + requirements-dev.txt(pytest), pytest.ini, .env.example
+│   ├── main.py                  # Pub/Sub Pull 루프, 데몬 엔트리포인트, ack deadline 연장·실패 정책
+│   ├── downloader.py            # yt-dlp 다운로드 (yt-music-downloader 패턴 포팅), 실패 영구/일시 분류
 │   ├── notifier.py              # 텔레그램 상태 알림 (시작/완료/실패)
-│   ├── config.py                # 환경 변수 로드·검증
+│   ├── config.py                # worker/.env 로드·검증
 │   ├── launchd/
-│   │   └── com.woogie.ytfetcher.worker.plist
-│   └── test/
+│   │   ├── com.woogie.ytfetcher.worker.plist   # 템플릿 (자리표시자)
+│   │   ├── install.sh           # 경로 치환 → ~/Library/LaunchAgents 등록·재등록
+│   │   └── uninstall.sh
+│   └── test/                    # pytest (yt-dlp·Pub/Sub·Telegram mock)
 ├── scripts/                     # tsx로 실행 (빌드 대상 아님, typecheck 대상)
 │   ├── set-webhook.ts           # 운영 Webhook 등록/해제 + 명령어 메뉴 (npm run webhook:set / webhook:delete)
 │   ├── dev-relay.ts             # 로컬 검증: getUpdates → localhost /webhook 전달 (npm run dev:relay)
@@ -212,7 +214,7 @@ gcp-yt-fetcher/
 | 6 | `cicd-pipeline` | Phase 6, GitHub 저장소 설정 | `main` push 후 Actions 성공, 새 리비전 배포 확인 | 워크플로 트리거 경로를 `src/`, `test/` 등 제어 서버 관련 파일로 한정(`worker/` 변경은 트리거하지 않음) |
 | 7 | `deploy-verification` | 7장 시나리오 | 운영 환경 E2E 성공 (RSS 감지 → 승인 → 두 Mac 중 하나가 다운로드 → Drive 반영 → iOS 재생) | - |
 
-**진행 상태:** task 1(`gcp-infra-terraform`) 완료 (2026-12-18, PASS). GCP 인프라(Firestore, Pub/Sub, Cloud Run, Cloud Scheduler, IAM, Secret Manager, Artifact Registry, GitHub WIF) 34개 리소스 배포 완료. task 2(`project-init`) 완료 (2026-12-20, PASS). 제어 서버 골격(`config.ts`, `/health`), vitest·supertest 테스트, Dockerfile·compose 로컬 개발 환경 구성. task 3(`rss-detector`) 완료 (2026-12-20, PASS). `/poll`(Scheduler OIDC 검증) → RSS 신규 영상 감지 → Firestore `pending_approval` 기록 → 텔레그램 승인 요청 발송. task 4(`telegram-bot`) 완료 (2026-12-20, PASS). `/webhook`(Secret Token + Chat ID), `/add` `/list` `/remove`, 승인/무시 버튼, 영상 링크 단축 등록, Pub/Sub 발행, YouTube RSS 503 재시도. 운영 Webhook 등록(`npm run webhook:set`)은 task 6 배포 후 실행. 다음은 task 5(`local-worker`). 각 task의 작업계획·검증결과·작업내역은 `docs/{n}_{name}/`에 있다.
+**진행 상태:** task 1(`gcp-infra-terraform`) 완료 (2026-12-18, PASS). GCP 인프라(Firestore, Pub/Sub, Cloud Run, Cloud Scheduler, IAM, Secret Manager, Artifact Registry, GitHub WIF) 34개 리소스 배포 완료. task 2(`project-init`) 완료 (2026-12-20, PASS). 제어 서버 골격(`config.ts`, `/health`), vitest·supertest 테스트, Dockerfile·compose 로컬 개발 환경 구성. task 3(`rss-detector`) 완료 (2026-12-20, PASS). `/poll`(Scheduler OIDC 검증) → RSS 신규 영상 감지 → Firestore `pending_approval` 기록 → 텔레그램 승인 요청 발송. task 4(`telegram-bot`) 완료 (2026-12-20, PASS). `/webhook`(Secret Token + Chat ID), `/add` `/list` `/remove`, 승인/무시 버튼, 영상 링크 단축 등록, Pub/Sub 발행, YouTube RSS 503 재시도. 운영 Webhook 등록(`npm run webhook:set`)은 task 6 배포 후 실행. task 5(`local-worker`) 완료 (2026-12-20, PASS). Python 워커(Pub/Sub Pull, H.264+AAC MP4 짧은 변 1080p, Drive 저장, 텔레그램 알림, 실패 분류·lease 연장), Mac mini에 launchd 등록. 회사 MacBook은 README 절차로 등록 예정. 다음은 task 6(`cicd-pipeline`). 각 task의 작업계획·검증결과·작업내역은 `docs/{n}_{name}/`에 있다.
 
 **task 진행 규칙** (`gcp-task-reminder`와 동일)
 * **순서 제약:** task 6(`cicd-pipeline`)은 반드시 task 4(`telegram-bot`) 이후 진행한다. task 3의 `/poll`은 인증 없이 로컬에서만 호출해 검증한다.
@@ -355,18 +357,31 @@ gcp-yt-fetcher/
 **`main.py`**
 * `google-cloud-pubsub`의 동기 Pull 클라이언트로 `yt-video-approved-worker` 구독에서 메시지를 하나씩 가져온다
 * 메시지 수신 시: 시작 알림 발송 → `downloader.py` 호출 → 성공 시 ACK + 완료 알림, 실패 시 ACK하지 않고 로그만 남겨 Pub/Sub가 재전송하도록 둔다 (ack deadline 600초를 넘기면 자동 재전송)
+* (task 5 결정) **실패 정책 보완:** 실패를 무조건 재전송하면 비공개·삭제 영상이 7일 보존 기간 동안 무한 재시도·알림 폭주가 된다. 따라서
+  * 일시 실패(403·네트워크·봇 확인 요구·예정된 프리미어 등): ACK하지 않고 ack deadline을 60초로 줄여 반환 → 60초 뒤 재전달(다른 Mac 포함). 즉시 반환(0초)하면 같은 워커가 곧바로 다시 가져가 장애 중에 쉬지 않고 재시도한다
+  * 영구 실패(비공개·`This video is unavailable`·삭제·회원 전용·연령/지역 제한): ACK + 실패 알림
+  * 발행 후 `MAX_MESSAGE_AGE_HOURS`(기본 24시간)가 지난 메시지가 또 실패: ACK + 포기 알림
+  * 잘못된 메시지(JSON·`videoId` 형식): ACK + 로그 / Drive 폴더 없음(Drive for Desktop 꺼짐): 즉시 반환해 다른 Mac이 처리
+  * 시작·일시 실패 알림은 워커 프로세스당 영상별 1회만 보낸다
+* (task 5 결정) **ack deadline 연장:** 처리 중에는 60초마다 `modify_ack_deadline(600)`을 호출해, 10분이 넘는 다운로드가 다른 Mac으로 재전달돼 중복 다운로드되지 않게 한다. SIGTERM을 받으면 처리 중 메시지를 즉시 반환하고 종료한다
 
 **`downloader.py`** (`yt-music-downloader`의 `ytmd/downloader.py` 포팅)
 * `get_js_challenge_opts()`를 그대로 가져와 YouTube 서명/n 챌린지 대응(JS 런타임 자동 탐지)에 사용한다 — 이 처리가 없으면 다수 영상에서 다운로드가 막힌다
 * macOS PATH에 homebrew `ffmpeg` 경로를 추가하는 처리도 그대로 유지한다
-* `format`을 오디오 전용에서 비디오 포함으로 교체: `bestvideo[ext=mp4][vcodec^=avc1][height<=1080]+bestaudio[ext=m4a]/best[ext=mp4][vcodec^=avc1]`
+* `format`을 오디오 전용에서 비디오 포함으로 교체: `bestvideo[ext=mp4][vcodec^=avc1][width<=1920][height<=1920]+bestaudio[ext=m4a]/best[ext=mp4][vcodec^=avc1][width<=1920][height<=1920]` + `format_sort: ["res:1080"]`
+  * (task 5 수정) "1080p"는 **짧은 변** 기준이다. 원안의 `[height<=1080]`은 세로 영상(Shorts, 1080x1920)을 480p로 떨어뜨렸다(실제 확인). 긴 변 1920 이하로 1440p·4K를 제외하고, `res`(짧은 변) 1080을 우선한다
+* (task 5 결정) yt-dlp `paths`: `home`은 Drive 동기화 폴더, `temp`는 로컬 임시 폴더 — `.part`·분리된 영상/음성 파일이 Drive에 동기화되지 않게 한다
+* 이미 같은 파일(`[{videoId}].mp4`)이 있으면 다시 받지 않고 완료 처리한다(덮어쓰기 대신 건너뛰기 — 결과는 같고 비용이 없다)
 * 오디오 추출용 postprocessor(`FFmpegExtractAudio`, ID3 태깅, 앨범아트 임베드)는 제거하고, 비디오+오디오 병합(`merge_output_format: mp4`)으로 교체
 * 저장 경로: `{DRIVE_SYNC_PATH}/{채널명}/{영상 제목} [{videoId}].mp4` — 파일명에 `videoId`를 포함해 중복 다운로드 시 동일 파일로 덮어써지게 해 멱등성을 확보한다(8장 중복 발송 대응)
 * `progress_hooks`로 다운로드 진행률을 받아 로그에 남긴다 (텔레그램에는 시작/완료만 보내 메시지 폭주를 막는다)
 
 **`notifier.py`**: 텔레그램 `sendMessage`로 `"💻 [DEVICE_NAME] 다운로드 시작"` / `"✅ Google Drive 저장 완료"` / 실패 시 `"⚠️ [DEVICE_NAME] 다운로드 실패: <사유>"` 발송
 
-**`launchd/com.woogie.ytfetcher.worker.plist`**: 로그인 시 자동 기동 + 비정상 종료 시 재시작(`KeepAlive`), 각 Mac에 `launchctl load`로 등록
+**`launchd/com.woogie.ytfetcher.worker.plist`**: 로그인 시 자동 기동 + 비정상 종료 시 재시작(`KeepAlive`), 각 Mac에 `launchd/install.sh`로 등록(`launchctl bootstrap`/`kickstart`)
+* (task 5 결정) launchd는 로그인 셸의 PATH(nvm의 node 등)를 모르므로 `install.sh`가 설치 시점의 JS 런타임·ffmpeg 경로를 plist `PATH`에 넣는다. node 버전을 바꾸면 `install.sh`를 다시 실행한다
+* **macOS 권한(TCC):** 저장소가 `~/Desktop` 아래에 있으면 첫 기동 때 "Python이 데스크탑 폴더에 접근" 허용이 필요하다. 허용 전에는 프로세스가 시작 단계에서 멈춘 채 로그도 남기지 않는다(시스템 설정 → 개인정보 보호 및 보안 → 파일 및 폴더)
+* 로그: `~/Library/Logs/ytfetcher-worker.log`
 
 ### 5.6 Phase 4~6: 컨테이너, 로컬 개발, CI/CD
 

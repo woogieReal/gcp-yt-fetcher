@@ -77,3 +77,46 @@ npm run typecheck
 npm test
 npm run build
 ```
+
+## 로컬 다운로드 워커 (각 Mac)
+
+승인된 영상을 Pub/Sub에서 받아 H.264+AAC MP4(최대 1080p)로 Google Drive 동기화 폴더에 저장한다. 두 Mac 모두 같은 구독을 쓰며, 켜져 있는 쪽이 처리한다.
+
+### 사전 조건
+
+- Python 3.11 이상, `ffmpeg`(`brew install ffmpeg`), JS 런타임(node 또는 deno — YouTube 챌린지 해결에 필요)
+- Google Drive for Desktop 실행 중
+- `gcloud auth application-default login` (소유자 계정 ADC로 구독. 서비스 계정 키는 쓰지 않는다)
+
+### 1. 설치
+
+```bash
+cd worker
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+cp .env.example .env    # DRIVE_SYNC_PATH, DEVICE_NAME, TELEGRAM_BOT_TOKEN 수정
+```
+
+봇 토큰은 Secret Manager에서 조회해 `.env`에 넣는다: `gcloud secrets versions access latest --secret=yt-fetcher-telegram-bot-token`
+
+### 2. 터미널에서 실행 (확인용)
+
+```bash
+.venv/bin/python main.py
+```
+
+### 3. launchd 상시 실행 등록
+
+```bash
+./launchd/install.sh     # 등록·갱신 (코드 수정 후 git pull 했을 때도 다시 실행)
+tail -f ~/Library/Logs/ytfetcher-worker.log
+./launchd/uninstall.sh   # 해제
+```
+
+저장소가 `~/Desktop` 아래에 있으면 첫 기동 때 **"Python이 데스크탑 폴더에 접근"** 허용 대화상자가 뜬다. 허용하지 않으면 워커가 로그 없이 멈춰 있다 (시스템 설정 → 개인정보 보호 및 보안 → 파일 및 폴더).
+
+### 4. 테스트
+
+```bash
+.venv/bin/pytest
+```
