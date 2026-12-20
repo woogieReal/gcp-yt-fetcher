@@ -98,6 +98,21 @@ describe('createYoutubeFeedService', () => {
     expect(http.get.mock.calls[0]![1].params).toEqual({ part: 'snippet', id: CH });
   });
 
+  it('getVideo: videos.list로 제목과 업로드 채널을 확인하고, 결과가 비면 undefined', async () => {
+    const http = {
+      get: vi
+        .fn()
+        .mockResolvedValueOnce({ data: { items: [{ id: 'cBb54DSFt9U', snippet: { title: "TAEYEON 태연 'Unspecial' Live Clip", channelId: CH } }] } })
+        .mockResolvedValueOnce({ data: { items: [] } }),
+    };
+    const service = createYoutubeFeedService({ apiKey: API_KEY, http, ...noWait });
+    expect(await service.getVideo('cBb54DSFt9U')).toEqual({ title: "TAEYEON 태연 'Unspecial' Live Clip", channelId: CH });
+    expect(await service.getVideo('zzzzzzzzzzz')).toBeUndefined();
+    expect(http.get.mock.calls[0]![0]).toBe('https://www.googleapis.com/youtube/v3/videos');
+    expect(http.get.mock.calls[0]![1].params).toEqual({ part: 'snippet', id: 'cBb54DSFt9U' });
+    expect(http.get.mock.calls[0]![1].headers).toEqual({ 'X-Goog-Api-Key': API_KEY });
+  });
+
   it('5xx·429·네트워크 오류는 재시도하고 중간에 성공하면 결과를 반환한다', async () => {
     const sleep = vi.fn(async () => {});
     const http = {

@@ -341,14 +341,15 @@ gcp-yt-fetcher/
 **채널 ID 추출 (`channel-resolver.service.ts`)**
 * `/channel/UC...` 형태는 URL에서 바로 추출
 * `@handle`, `/c/`, `/user/` 형태는 채널 페이지를 조회해 `channelId` 패턴을 파싱 (5.2절 리스크 참고)
-* 영상 URL이 들어오면 비디오 페이지에서 채널 ID를 역으로 추출
+* 영상 URL이 들어오면 비디오 페이지에서 채널 ID를 역으로 추출 → (task 8 변경) YouTube Data API `videos.list`(1유닛)로 업로드 채널 ID를 찾고, API 장애일 때만 페이지 파싱으로 대체
 * (task 4 확정, 2026-12-20 실제 페이지 확인) 채널 페이지는 `<link rel="canonical" href=".../channel/UC…">`(대체: `"externalId"`), 영상 페이지는 `"videoDetails"` 이후의 `"channelId"`(추천 영상 채널과 섞이지 않게), 제목은 `og:title`. 없는 핸들은 404. 한글 등 유니코드 핸들은 인코딩해 요청
 * 채널 존재·제목은 YouTube Data API `channels.list`(1유닛)로 확인한다(task 7, 이전엔 RSS `<feed><title>`). 결과가 비면 없는 채널로 거부한다. 사용자 입력 URL은 그대로 요청하지 않고 호스트(`youtube.com`·`www.`·`m.`·`youtu.be`)와 경로를 검증한 뒤 `https://www.youtube.com/...`으로 재구성한다(SSRF 방지)
 * **채널 조회 일시 장애:** `/add`에서 채널 조회가 재시도 후에도 실패하면 채널 ID를 임시 제목으로 등록하고 다음 폴링에서 피드의 채널 제목으로 갱신한다 (task 4에서 RSS 503 대응으로 도입, task 7에서 Data API로 바뀐 뒤에도 유지)
 
 **명령어/콜백 처리 (`telegram/`)**
 * `/add`, `/list`, `/remove`는 Firestore `channels` CRUD로 직결
-* 영상 링크 단독 전송은 `videos` 상태 생성 없이 바로 Pub/Sub 발행
+* 영상 링크 단독 전송은 `videos` 상태 생성 없이 바로 Pub/Sub 발행. 제목·채널은 `videos.list`로 조회(API에 없는 영상은 발행하지 않고 안내, API 장애면 videoId만으로 발행)
+  * (task 8 발견) Cloud Run(GCP IP)이 받는 영상 페이지는 로컬과 구조가 달라 `og:title`이 없거나 `videoDetails` 뒤 첫 `title`이 영상 제목이 아니었다("28K" 등). 데이터센터 IP에서 페이지 파싱으로 영상 정보를 얻는 방식은 신뢰할 수 없다
 * 인라인 버튼 콜백은 `answerCallbackQuery`로 Telegram 클라이언트의 로딩 상태를 해제하고, `editMessageText`로 원본 메시지를 갱신
 * (task 4 결정) 승인/무시는 Firestore 트랜잭션으로 `pending_approval`일 때만 전이해 중복 클릭에도 한 번만 발행한다. 발행 실패 시 `pending_approval`로 되돌리고 버튼을 유지한다
 * (task 4 결정) `/webhook`은 인증 실패·처리 실패와 무관하게 항상 `200`. Secret Token은 본문 파싱 전에 해시 상수 시간 비교, Chat ID는 `message.chat.id`/`callback_query.message.chat.id`로 확인. Cloud Run CPU 회수 때문에 처리를 끝낸 뒤 응답한다

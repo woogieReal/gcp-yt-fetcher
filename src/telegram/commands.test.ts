@@ -26,8 +26,9 @@ function setup(existing: Channel[] = []) {
       .fn<ChannelResolver['resolveVideo']>()
       .mockImplementation(async (videoId) => ({ videoId, channelId: CH, title: 'Video title' })),
   };
-  const feed: Mocked<Pick<FeedService, 'getChannel'>> = {
+  const feed: Mocked<Pick<FeedService, 'getChannel' | 'getVideo'>> = {
     getChannel: vi.fn<FeedService['getChannel']>().mockResolvedValue({ title: 'Google for Developers' }),
+    getVideo: vi.fn<FeedService['getVideo']>().mockResolvedValue({ title: 'Video title', channelId: CH }),
   };
   const publisher: Mocked<PublishService> = {
     publishDownload: vi.fn<PublishService['publishDownload']>().mockResolvedValue('msg-1'),
@@ -50,7 +51,6 @@ describe('/add', () => {
     ['채널 URL', `https://www.youtube.com/channel/${CH}`, { kind: 'channel', channelId: CH }],
     ['/c/ URL', 'https://www.youtube.com/c/GoogleDevelopers', { kind: 'channelPage', path: '/c/GoogleDevelopers' }],
     ['/user/ URL', 'https://www.youtube.com/user/GoogleDevelopers', { kind: 'channelPage', path: '/user/GoogleDevelopers' }],
-    ['영상 URL', 'https://youtu.be/Qk0JZ5ca6oU', { kind: 'video', videoId: 'Qk0JZ5ca6oU' }],
   ])('%s에서 채널 ID를 찾아 YouTube API 채널 제목으로 등록한다', async (_name, input, target) => {
     const { handler, channels, resolver, feed, lastReply } = setup();
     await handler.handle(`/add ${input}`);
@@ -168,20 +168,56 @@ describe('/remove', () => {
   });
 });
 
+describe('/add <영상 URL>', () => {
+  it('YouTube API(videos.list)로 업로드 채널을 찾아 등록하고 페이지는 조회하지 않는다', async () => {
+    const { handler, channels, resolver, feed } = setup();
+    await handler.handle('/add https://youtu.be/Qk0JZ5ca6oU');
+    expect(feed.getVideo).toHaveBeenCalledWith('Qk0JZ5ca6oU');
+    expect(resolver.resolveChannelId).not.toHaveBeenCalled();
+    expect(channels.add).toHaveBeenCalledWith({ channelId: CH, title: 'Google for Developers' });
+  });
+
+  it('API에 없는 영상(삭제·비공개)이면 채널을 찾지 못했다고 안내한다', async () => {
+    const { handler, channels, feed, lastReply } = setup();
+    feed.getVideo.mockResolvedValue(undefined);
+    await handler.handle('/add https://youtu.be/Qk0JZ5ca6oU');
+    expect(lastReply()).toContain('⚠️ 채널을 찾지 못했습니다: 존재하지 않거나 비공개인 영상입니다');
+    expect(channels.add).not.toHaveBeenCalled();
+  });
+
+  it('API 장애면 영상 페이지 파싱으로 대체한다', async () => {
+    const { handler, channels, resolver, feed } = setup();
+    feed.getVideo.mockRejectedValue(new FeedError('YouTube API videos 실패 (status 503, 4회 시도)', 503));
+    await handler.handle('/add https://youtu.be/Qk0JZ5ca6oU');
+    expect(resolver.resolveChannelId).toHaveBeenCalledWith({ kind: 'video', videoId: 'Qk0JZ5ca6oU' });
+    expect(channels.add).toHaveBeenCalled();
+  });
+});
+
 describe('영상 링크 단독 전송', () => {
-  it('승인 절차 없이 바로 발행하고 대기열 등록을 알린다', async () => {
-    const { handler, publisher, channels, lastReply } = setup();
+  it('승인 절차 없이 YouTube API 제목·채널로 바로 발행하고 대기열 등록을 알린다', async () => {
+    const { handler, publisher, channels, resolver, feed, lastReply } = setup();
     await handler.handle('https://www.youtube.com/watch?v=Qk0JZ5ca6oU');
+    expect(feed.getVideo).toHaveBeenCalledWith('Qk0JZ5ca6oU');
+    expect(resolver.resolveVideo).not.toHaveBeenCalled();
     expect(publisher.publishDownload).toHaveBeenCalledWith({ videoId: 'Qk0JZ5ca6oU', channelId: CH, title: 'Video title' });
     expect(channels.add).not.toHaveBeenCalled();
     expect(lastReply()).toBe('⏳ 다운로드 대기열 등록 완료\nVideo title\nhttps://www.youtube.com/watch?v=Qk0JZ5ca6oU');
   });
 
-  it('영상 정보 조회에 실패해도 videoId만으로 발행한다', async () => {
-    const { handler, resolver, publisher } = setup();
-    resolver.resolveVideo.mockRejectedValue(new ResolveError('페이지 조회 실패 (status 429)'));
+  it('API 장애면 videoId만으로 발행한다 (다운로드는 워커의 yt-dlp가 메타데이터를 가져옴)', async () => {
+    const { handler, feed, publisher } = setup();
+    feed.getVideo.mockRejectedValue(new FeedError('YouTube API videos 실패 (status 503, 4회 시도)', 503));
     await handler.handle('https://youtu.be/Qk0JZ5ca6oU');
     expect(publisher.publishDownload).toHaveBeenCalledWith({ videoId: 'Qk0JZ5ca6oU', channelId: '', title: 'Qk0JZ5ca6oU' });
+  });
+
+  it('API에 없는 영상(삭제·비공개)은 발행하지 않고 안내한다', async () => {
+    const { handler, feed, publisher, lastReply } = setup();
+    feed.getVideo.mockResolvedValue(undefined);
+    await handler.handle('https://youtu.be/Qk0JZ5ca6oU');
+    expect(publisher.publishDownload).not.toHaveBeenCalled();
+    expect(lastReply()).toBe('⚠️ 존재하지 않거나 비공개인 영상이라 대기열에 넣지 않았습니다.\nhttps://www.youtube.com/watch?v=Qk0JZ5ca6oU');
   });
 
   it('발행 실패는 그대로 던진다 (webhook이 오류 안내)', async () => {

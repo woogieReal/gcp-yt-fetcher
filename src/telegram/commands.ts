@@ -26,7 +26,7 @@ export interface CommandHandler {
 export interface CommandDeps {
   channels: ChannelService;
   resolver: ChannelResolver;
-  feed: Pick<FeedService, 'getChannel'>;
+  feed: Pick<FeedService, 'getChannel' | 'getVideo'>;
   publisher: PublishService;
   telegram: Pick<TelegramClient, 'sendMessage'>;
 }
@@ -47,7 +47,7 @@ export function createCommandHandler({ channels, resolver, feed, publisher, tele
 
     let channelId: string;
     try {
-      channelId = await resolver.resolveChannelId(target);
+      channelId = target.kind === 'video' ? await channelIdOfVideo(target.videoId) : await resolver.resolveChannelId(target);
     } catch (err) {
       if (!(err instanceof ResolveError)) throw err;
       await reply(
@@ -108,13 +108,35 @@ export function createCommandHandler({ channels, resolver, feed, publisher, tele
     await reply(`🗑️ 감시 채널 제외: ${target.title || target.channelId}`);
   }
 
+  /**
+   * 영상의 업로드 채널 ID. YouTube Data API(videos.list)를 우선하고, API 장애일 때만 영상 페이지 파싱으로 대체한다.
+   * API에 없는 영상(삭제·비공개)은 ResolveError.
+   */
+  async function channelIdOfVideo(videoId: string): Promise<string> {
+    try {
+      const video = await feed.getVideo(videoId);
+      if (!video?.channelId) throw new ResolveError('존재하지 않거나 비공개인 영상입니다');
+      return video.channelId;
+    } catch (err) {
+      if (!(err instanceof FeedError)) throw err;
+      console.error(`webhook: 영상 ${videoId} API 조회 실패, 페이지 파싱으로 대체: ${err.message}`);
+      return resolver.resolveChannelId({ kind: 'video', videoId });
+    }
+  }
+
   async function enqueueVideo(videoId: string): Promise<void> {
-    // 페이지 구조가 바뀌어 채널·제목을 못 찾아도 videoId만으로 발행한다 (워커의 yt-dlp가 메타데이터를 직접 가져온다).
+    // 제목·채널은 YouTube Data API(videos.list)로 가져온다. API 장애면 videoId만으로 발행한다
+    // (워커의 yt-dlp가 메타데이터를 직접 가져오므로 다운로드에는 지장이 없다).
     let info: VideoInfo = { videoId };
     try {
-      info = await resolver.resolveVideo(videoId);
+      const video = await feed.getVideo(videoId);
+      if (!video) {
+        await reply(`⚠️ 존재하지 않거나 비공개인 영상이라 대기열에 넣지 않았습니다.\n${videoUrl(videoId)}`);
+        return;
+      }
+      info = { videoId, title: video.title, channelId: video.channelId };
     } catch (err) {
-      if (!(err instanceof ResolveError)) throw err;
+      if (!(err instanceof FeedError)) throw err;
       console.error(`webhook: 영상 ${videoId} 정보 조회 실패, videoId만으로 발행: ${err.message}`);
     }
     const title = info.title || videoId;

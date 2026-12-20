@@ -91,30 +91,13 @@ export function extractChannelIdFromChannelPage(html: string): string | undefine
   return /"externalId":"(UC[\w-]{22})"/.exec(html)?.[1];
 }
 
-/**
- * 영상 페이지 HTML에서 업로드 채널 ID와 영상 제목을 찾는다. 추천 영상의 채널과 섞이지 않게 videoDetails 이후만 본다.
- * 제목은 og:title을 우선하고, 없으면 videoDetails의 title(JSON 문자열)을 쓴다.
- * (Cloud Run(GCP IP)이 받는 페이지에는 og:title이 없는 경우가 있었다 — task 8 운영 검증)
- */
+/** 영상 페이지 HTML에서 업로드 채널 ID와 영상 제목을 찾는다. 추천 영상의 채널과 섞이지 않게 videoDetails 이후만 본다. */
 export function extractVideoInfoFromVideoPage(html: string): { channelId?: string; title?: string } {
   const detailsAt = html.indexOf('"videoDetails":{');
-  const details = detailsAt >= 0 ? html.slice(detailsAt, detailsAt + 5000) : '';
-  const channelId = /"channelId":"(UC[\w-]{22})"/.exec(details)?.[1];
+  const channelId =
+    detailsAt >= 0 ? /"channelId":"(UC[\w-]{22})"/.exec(html.slice(detailsAt, detailsAt + 5000))?.[1] : undefined;
   const ogTitle = /<meta property="og:title" content="([^"]*)"/.exec(html)?.[1];
-  if (ogTitle) return { channelId, title: decodeHtmlEntities(ogTitle) };
-  return { channelId, title: parseJsonStringField(details, 'title') };
-}
-
-/** `"key":"..."` 형태의 JSON 문자열 값을 이스케이프까지 풀어 읽는다. 형식이 맞지 않으면 undefined. */
-function parseJsonStringField(source: string, key: string): string | undefined {
-  const match = new RegExp(`"${key}":("(?:[^"\\\\]|\\\\.)*")`).exec(source);
-  if (!match?.[1]) return undefined;
-  try {
-    const value = JSON.parse(match[1]) as unknown;
-    return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-  } catch {
-    return undefined;
-  }
+  return { channelId, title: ogTitle ? decodeHtmlEntities(ogTitle) : undefined };
 }
 
 export class ResolveError extends Error {

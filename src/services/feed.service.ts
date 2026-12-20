@@ -5,6 +5,8 @@ import axios, { type AxiosInstance } from 'axios';
  * 공개 RSS(videos.xml)는 2026-12-20 기준 요청의 70~80%가 503이어서 공식 API로 교체했다 (task 7).
  * - 영상 목록: 채널의 업로드 재생목록(UU…)을 playlistItems.list로 조회 (1유닛)
  * - 채널 확인: channels.list (1유닛)
+ * - 영상 확인: videos.list (1유닛) — 영상 링크 단독 전송·`/add <영상 URL>`. Cloud Run(GCP IP)이 받는 영상 페이지는
+ *   로컬과 구조가 달라 제목을 신뢰할 수 없었다 (task 8 운영 검증)
  */
 
 /** 피드의 영상 항목 하나. */
@@ -26,6 +28,8 @@ export interface FeedService {
   fetchFeed(channelId: string): Promise<Feed>;
   /** 채널이 있으면 제목을, 없으면 undefined를 반환한다. 조회 자체가 실패하면 FeedError. */
   getChannel(channelId: string): Promise<{ title: string } | undefined>;
+  /** 영상이 있으면 제목과 업로드 채널 ID를, 없으면(삭제·비공개) undefined를 반환한다. 조회 자체가 실패하면 FeedError. */
+  getVideo(videoId: string): Promise<{ title: string; channelId: string } | undefined>;
 }
 
 export class FeedError extends Error {
@@ -140,6 +144,14 @@ export function createYoutubeFeedService({
       const item = data?.items?.[0];
       if (!item) return undefined;
       return { title: text(item.snippet?.title) ?? '' };
+    },
+    async getVideo(videoId) {
+      const data = (await call('videos', { part: 'snippet', id: videoId })) as {
+        items?: { snippet?: { title?: unknown; channelId?: unknown } }[];
+      };
+      const item = data?.items?.[0];
+      if (!item) return undefined;
+      return { title: text(item.snippet?.title) ?? '', channelId: text(item.snippet?.channelId) ?? '' };
     },
   };
 }
