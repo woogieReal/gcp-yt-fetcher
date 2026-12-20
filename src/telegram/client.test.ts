@@ -69,3 +69,48 @@ describe('createTelegramClient.sendVideoApproval', () => {
     ).rejects.toThrow('status none');
   });
 });
+
+describe('createTelegramClient 기타 메서드', () => {
+  const ok = () => ({ post: vi.fn().mockResolvedValue({ data: { ok: true } }) });
+
+  it('sendMessage: 허용된 채팅으로 링크 미리보기 없이 보낸다', async () => {
+    const http = ok();
+    await createTelegramClient({ botToken, chatId: '42', http }).sendMessage('hi');
+    expect(http.post).toHaveBeenCalledWith(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      chat_id: '42',
+      text: 'hi',
+      link_preview_options: { is_disabled: true },
+    });
+  });
+
+  it('editMessageText: reply_markup 없이 보내 인라인 버튼을 없앤다', async () => {
+    const http = ok();
+    await createTelegramClient({ botToken, chatId: '42', http }).editMessageText(77, 'done');
+    expect(http.post).toHaveBeenCalledWith(`https://api.telegram.org/bot${botToken}/editMessageText`, {
+      chat_id: '42',
+      message_id: 77,
+      text: 'done',
+    });
+  });
+
+  it('answerCallbackQuery: text가 있을 때만 포함한다', async () => {
+    const http = ok();
+    const client = createTelegramClient({ botToken, chatId: '42', http });
+    await client.answerCallbackQuery('cb-1', '완료');
+    await client.answerCallbackQuery('cb-2');
+    expect(http.post).toHaveBeenNthCalledWith(1, `https://api.telegram.org/bot${botToken}/answerCallbackQuery`, {
+      callback_query_id: 'cb-1',
+      text: '완료',
+    });
+    expect(http.post).toHaveBeenNthCalledWith(2, `https://api.telegram.org/bot${botToken}/answerCallbackQuery`, {
+      callback_query_id: 'cb-2',
+    });
+  });
+
+  it('실패 메시지에 메서드 이름을 담고 토큰은 담지 않는다', async () => {
+    const http = { post: vi.fn().mockRejectedValue(new AxiosError('timeout', 'ECONNABORTED')) };
+    const promise = createTelegramClient({ botToken, chatId: '42', http }).editMessageText(1, 'x');
+    await expect(promise).rejects.toThrow('editMessageText 실패 (status none)');
+    await promise.catch((err: Error) => expect(err.message).not.toContain('SECRET-TOKEN'));
+  });
+});

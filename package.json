@@ -12,10 +12,14 @@
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "dev:relay": "tsx --env-file=.env scripts/dev-relay.ts",
+    "webhook:set": "tsx --env-file=.env scripts/set-webhook.ts",
+    "webhook:delete": "tsx --env-file=.env scripts/set-webhook.ts --delete"
   },
   "dependencies": {
     "@google-cloud/firestore": "^9.4.1",
+    "@google-cloud/pubsub": "^6.5.2",
     "axios": "^1.22.0",
     "express": "^5.3.0",
     "fast-xml-parser": "^5.12.1",

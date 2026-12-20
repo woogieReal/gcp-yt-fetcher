@@ -154,7 +154,8 @@ gcp-yt-fetcher/
 │   │   ├── auth.ts              # Secret Token 검증, Chat ID 화이트리스트
 │   │   ├── commands.ts          # /add, /list, /remove, 영상 링크 단축 등록
 │   │   ├── callbacks.ts         # 인라인 버튼(승인/무시) 처리
-│   │   └── client.ts            # sendMessage, editMessageText, answerCallbackQuery
+│   │   ├── client.ts            # sendMessage, editMessageText, answerCallbackQuery
+│   │   └── types.ts             # 사용하는 Telegram Update 최소 타입
 │   ├── services/
 │   │   ├── rss.service.ts       # RSS 조회·파싱
 │   │   ├── poll.service.ts      # 채널 순회 → 신규 영상 선별 → 승인 요청 발송
@@ -174,6 +175,10 @@ gcp-yt-fetcher/
 │   ├── launchd/
 │   │   └── com.woogie.ytfetcher.worker.plist
 │   └── test/
+├── scripts/                     # tsx로 실행 (빌드 대상 아님, typecheck 대상)
+│   ├── set-webhook.ts           # 운영 Webhook 등록/해제 + 명령어 메뉴 (npm run webhook:set / webhook:delete)
+│   ├── dev-relay.ts             # 로컬 검증: getUpdates → localhost /webhook 전달 (npm run dev:relay)
+│   └── telegram-api.ts          # 스크립트 공용 Telegram API 호출
 ├── docs/
 │   └── blueprint.md
 ├── Dockerfile                    # 제어 서버용 멀티 스테이지 빌드
@@ -207,7 +212,7 @@ gcp-yt-fetcher/
 | 6 | `cicd-pipeline` | Phase 6, GitHub 저장소 설정 | `main` push 후 Actions 성공, 새 리비전 배포 확인 | 워크플로 트리거 경로를 `src/`, `test/` 등 제어 서버 관련 파일로 한정(`worker/` 변경은 트리거하지 않음) |
 | 7 | `deploy-verification` | 7장 시나리오 | 운영 환경 E2E 성공 (RSS 감지 → 승인 → 두 Mac 중 하나가 다운로드 → Drive 반영 → iOS 재생) | - |
 
-**진행 상태:** task 1(`gcp-infra-terraform`) 완료 (2026-12-18, PASS). GCP 인프라(Firestore, Pub/Sub, Cloud Run, Cloud Scheduler, IAM, Secret Manager, Artifact Registry, GitHub WIF) 34개 리소스 배포 완료. task 2(`project-init`) 완료 (2026-12-20, PASS). 제어 서버 골격(`config.ts`, `/health`), vitest·supertest 테스트, Dockerfile·compose 로컬 개발 환경 구성. task 3(`rss-detector`) 완료 (2026-12-20, PASS). `/poll`(Scheduler OIDC 검증) → RSS 신규 영상 감지 → Firestore `pending_approval` 기록 → 텔레그램 승인 요청 발송. 다음은 task 4(`telegram-bot`). 각 task의 작업계획·검증결과·작업내역은 `docs/{n}_{name}/`에 있다.
+**진행 상태:** task 1(`gcp-infra-terraform`) 완료 (2026-12-18, PASS). GCP 인프라(Firestore, Pub/Sub, Cloud Run, Cloud Scheduler, IAM, Secret Manager, Artifact Registry, GitHub WIF) 34개 리소스 배포 완료. task 2(`project-init`) 완료 (2026-12-20, PASS). 제어 서버 골격(`config.ts`, `/health`), vitest·supertest 테스트, Dockerfile·compose 로컬 개발 환경 구성. task 3(`rss-detector`) 완료 (2026-12-20, PASS). `/poll`(Scheduler OIDC 검증) → RSS 신규 영상 감지 → Firestore `pending_approval` 기록 → 텔레그램 승인 요청 발송. task 4(`telegram-bot`) 완료 (2026-12-20, PASS). `/webhook`(Secret Token + Chat ID), `/add` `/list` `/remove`, 승인/무시 버튼, 영상 링크 단축 등록, Pub/Sub 발행, YouTube RSS 503 재시도. 운영 Webhook 등록(`npm run webhook:set`)은 task 6 배포 후 실행. 다음은 task 5(`local-worker`). 각 task의 작업계획·검증결과·작업내역은 `docs/{n}_{name}/`에 있다.
 
 **task 진행 규칙** (`gcp-task-reminder`와 동일)
 * **순서 제약:** task 6(`cicd-pipeline`)은 반드시 task 4(`telegram-bot`) 이후 진행한다. task 3의 `/poll`은 인증 없이 로컬에서만 호출해 검증한다.
@@ -330,13 +335,20 @@ gcp-yt-fetcher/
 * `/channel/UC...` 형태는 URL에서 바로 추출
 * `@handle`, `/c/`, `/user/` 형태는 채널 페이지를 조회해 `channelId` 패턴을 파싱 (5.2절 리스크 참고)
 * 영상 URL이 들어오면 비디오 페이지에서 채널 ID를 역으로 추출
+* (task 4 확정, 2026-12-20 실제 페이지 확인) 채널 페이지는 `<link rel="canonical" href=".../channel/UC…">`(대체: `"externalId"`), 영상 페이지는 `"videoDetails"` 이후의 `"channelId"`(추천 영상 채널과 섞이지 않게), 제목은 `og:title`. 없는 핸들은 404. 한글 등 유니코드 핸들은 인코딩해 요청
+* 채널 제목은 공식 RSS `<feed><title>`에서 가져온다. 사용자 입력 URL은 그대로 요청하지 않고 호스트(`youtube.com`·`www.`·`m.`·`youtu.be`)와 경로를 검증한 뒤 `https://www.youtube.com/...`으로 재구성한다(SSRF 방지)
+* **YouTube RSS 간헐적 503:** 같은 채널에도 503이 자주 섞인다(연속 6회 중 4회 확인). RSS 조회는 5xx·429·네트워크 오류에 0.5/1.5/3초 간격으로 최대 4회 시도한다. `/add`는 404(피드 없음)일 때만 거부하고, 일시 장애면 채널 ID를 임시 제목으로 등록한 뒤 다음 폴링에서 RSS 제목으로 갱신한다
 
 **명령어/콜백 처리 (`telegram/`)**
 * `/add`, `/list`, `/remove`는 Firestore `channels` CRUD로 직결
 * 영상 링크 단독 전송은 `videos` 상태 생성 없이 바로 Pub/Sub 발행
 * 인라인 버튼 콜백은 `answerCallbackQuery`로 Telegram 클라이언트의 로딩 상태를 해제하고, `editMessageText`로 원본 메시지를 갱신
+* (task 4 결정) 승인/무시는 Firestore 트랜잭션으로 `pending_approval`일 때만 전이해 중복 클릭에도 한 번만 발행한다. 발행 실패 시 `pending_approval`로 되돌리고 버튼을 유지한다
+* (task 4 결정) `/webhook`은 인증 실패·처리 실패와 무관하게 항상 `200`. Secret Token은 본문 파싱 전에 해시 상수 시간 비교, Chat ID는 `message.chat.id`/`callback_query.message.chat.id`로 확인. Cloud Run CPU 회수 때문에 처리를 끝낸 뒤 응답한다
+* `/remove`는 `/list` 번호(등록 순), 채널 제목(대소문자 무시), 채널 ID를 받는다
+* **Webhook 등록:** `npm run webhook:set`(`setWebhook` + `secret_token` + `allowed_updates: [message, callback_query]` + `setMyCommands`). 배포 이후(task 6·7)에 실행한다. 로컬 검증은 Webhook을 등록하지 않은 상태에서 `npm run dev:relay`로 한다
 
-**Pub/Sub 발행 메시지 스키마**: `{ videoId, channelId, title, requestedAt }`
+**Pub/Sub 발행 메시지 스키마**: `{ videoId, channelId, title, requestedAt }` (JSON). 영상 링크 단축 등록에서 페이지 조회가 실패하면 `channelId`는 빈 문자열, `title`은 `videoId`로 발행한다 — 워커는 yt-dlp가 가져온 메타데이터를 우선 사용해야 한다
 
 ### 5.5 Phase 3: 로컬 워커 구현 (`worker/`)
 

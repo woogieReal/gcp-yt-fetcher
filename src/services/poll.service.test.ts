@@ -17,8 +17,11 @@ function video(videoId: string, channelId: string, publishedAt: string): FeedVid
 
 function setup(channelList: Channel[], feeds: Record<string, FeedVideo[] | Error>, existing: string[] = []) {
   const claimed = new Set(existing);
-  const channels: Mocked<ChannelService> = { list: vi.fn<ChannelService['list']>().mockResolvedValue(channelList) };
-  const videos: Mocked<VideoService> = {
+  const channels: Mocked<Pick<ChannelService, 'list' | 'updateTitle'>> = {
+    list: vi.fn<ChannelService['list']>().mockResolvedValue(channelList),
+    updateTitle: vi.fn<ChannelService['updateTitle']>().mockResolvedValue(),
+  };
+  const videos: Mocked<Pick<VideoService, 'claim' | 'release'>> = {
     claim: vi.fn<VideoService['claim']>(async (v) => {
       if (claimed.has(v.videoId)) return false;
       claimed.add(v.videoId);
@@ -32,10 +35,10 @@ function setup(channelList: Channel[], feeds: Record<string, FeedVideo[] | Error
     fetchFeed: vi.fn<RssService['fetchFeed']>(async (id) => {
       const feed = feeds[id];
       if (feed instanceof Error) throw feed;
-      return feed ?? [];
+      return { title: `title-${id}`, videos: feed ?? [] };
     }),
   };
-  const telegram: Mocked<TelegramClient> = {
+  const telegram: Mocked<Pick<TelegramClient, 'sendVideoApproval'>> = {
     sendVideoApproval: vi.fn<TelegramClient['sendVideoApproval']>().mockResolvedValue(),
   };
   const service = createPollService({ channels, videos, rss, telegram });
@@ -113,6 +116,25 @@ describe('createPollService', () => {
     channels.list.mockRejectedValue(new Error('firestore unavailable'));
     await expect(service.poll()).rejects.toThrow('firestore unavailable');
     expect(rss.fetchFeed).not.toHaveBeenCalled();
+  });
+
+  it('임시 제목(채널 ID)으로 등록된 채널은 RSS 제목으로 갱신하고 알림에도 쓴다', async () => {
+    const { service, channels, telegram } = setup([channel('UC1', 'UC1')], {
+      UC1: [video('a', 'UC1', '2026-12-15T00:00:00Z')],
+    });
+    await service.poll();
+    expect(channels.updateTitle).toHaveBeenCalledWith('UC1', 'title-UC1');
+    expect(telegram.sendVideoApproval).toHaveBeenCalledWith(expect.objectContaining({ videoId: 'a' }), 'title-UC1');
+  });
+
+  it('제목이 이미 있으면 갱신하지 않고, 갱신 실패는 폴링을 막지 않는다', async () => {
+    const ok = setup([channel('UC1')], {});
+    await ok.service.poll();
+    expect(ok.channels.updateTitle).not.toHaveBeenCalled();
+
+    const failing = setup([channel('UC2', '')], { UC2: [video('b', 'UC2', '2026-12-15T00:00:00Z')] });
+    failing.channels.updateTitle.mockRejectedValue(new Error('firestore down'));
+    expect(await failing.service.poll()).toMatchObject({ newVideos: 1 });
   });
 
   it('채널이 없으면 아무것도 하지 않는다', async () => {

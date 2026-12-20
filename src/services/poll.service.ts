@@ -19,10 +19,10 @@ export interface PollService {
 }
 
 export interface PollServiceDeps {
-  channels: ChannelService;
-  videos: VideoService;
+  channels: Pick<ChannelService, 'list' | 'updateTitle'>;
+  videos: Pick<VideoService, 'claim' | 'release'>;
   rss: RssService;
-  telegram: TelegramClient;
+  telegram: Pick<TelegramClient, 'sendVideoApproval'>;
 }
 
 /**
@@ -47,15 +47,26 @@ export function createPollService({ channels, videos, rss, telegram }: PollServi
           continue;
         }
 
+        // /add 때 RSS가 일시 장애여서 채널 ID를 임시 제목으로 등록했다면 실제 제목으로 바꾼다.
+        let channelTitle = channel.title;
+        if ((!channelTitle || channelTitle === channel.channelId) && feed.title) {
+          channelTitle = feed.title;
+          try {
+            await channels.updateTitle(channel.channelId, feed.title);
+          } catch (err) {
+            console.error(`poll: 채널 ${channel.channelId} 제목 갱신 실패: ${(err as Error).message}`);
+          }
+        }
+
         // 감시 시작 전 영상은 알리지 않는다. 채널 추가 직후 최근 15개가 한꺼번에 오는 것을 막고, Firestore 읽기도 아낀다.
-        const candidates = feed
+        const candidates = feed.videos
           .filter((video) => video.publishedAt.getTime() >= channel.addedAt.getTime())
           .sort((a, b) => a.publishedAt.getTime() - b.publishedAt.getTime());
 
         for (const video of candidates) {
           if (!(await videos.claim(video))) continue;
           try {
-            await telegram.sendVideoApproval(video, channel.title);
+            await telegram.sendVideoApproval(video, channelTitle);
             result.newVideos += 1;
           } catch (err) {
             result.failedNotifications += 1;

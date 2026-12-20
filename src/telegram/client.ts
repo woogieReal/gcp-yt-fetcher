@@ -8,6 +8,12 @@ export const CALLBACK_IGNORE = 'ignore';
 export interface TelegramClient {
   /** 신규 영상 승인 요청을 [📥 드라이브 저장] / [❌ 무시] 버튼과 함께 보낸다. */
   sendVideoApproval(video: FeedVideo, channelTitle: string): Promise<void>;
+  /** 허용된 채팅으로 일반 텍스트를 보낸다. */
+  sendMessage(text: string): Promise<void>;
+  /** 메시지 본문을 바꾸고 인라인 버튼을 없앤다. */
+  editMessageText(messageId: number, text: string): Promise<void>;
+  /** 버튼 클릭에 응답해 클라이언트의 로딩 표시를 해제한다. text가 있으면 잠깐 알림으로 보여준다. */
+  answerCallbackQuery(callbackQueryId: string, text?: string): Promise<void>;
 }
 
 export class TelegramError extends Error {
@@ -58,6 +64,16 @@ export function createTelegramClient({
           ],
         },
       });
+    },
+    async sendMessage(text) {
+      await call('sendMessage', { chat_id: chatId, text, link_preview_options: { is_disabled: true } });
+    },
+    async editMessageText(messageId, text) {
+      // reply_markup을 넘기지 않으면 인라인 버튼이 제거된다.
+      await call('editMessageText', { chat_id: chatId, message_id: messageId, text });
+    },
+    async answerCallbackQuery(callbackQueryId, text) {
+      await call('answerCallbackQuery', { callback_query_id: callbackQueryId, ...(text ? { text } : {}) });
     },
   };
 }

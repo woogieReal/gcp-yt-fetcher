@@ -3,5 +3,11 @@
   "exclude": [
     "src/**/*.test.ts",
     "src/test"
+  ],
+  "compilerOptions": {
+    "rootDir": "src"
+  },
+  "include": [
+    "src"
   ]
 }

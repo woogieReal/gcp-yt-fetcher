@@ -48,7 +48,28 @@ curl http://localhost:8080/health   # {"status":"ok"}
 
 `src/`를 수정하면 `tsx watch`가 자동으로 재시작한다. 컨테이너는 호스트의 ADC 파일을 읽기 전용으로 마운트해 GCP에 인증한다.
 
-### 3. 검사·테스트
+### 3. 실제 텔레그램 봇으로 확인 (로컬)
+
+Webhook이 등록되지 않은 상태에서 relay를 실행하면, 봇에 보낸 메시지·버튼 클릭이 로컬 서버의 `/webhook`으로 전달된다 (터널 도구 불필요).
+
+```bash
+docker compose up --build   # 터미널 1
+npm run dev:relay           # 터미널 2 (getUpdates → http://localhost:8080/webhook)
+```
+
+봇과 처음 대화한다면 텔레그램에서 먼저 `/start`를 보내야 봇이 메시지를 보낼 수 있다.
+로컬에서 `/poll`은 `SKIP_POLL_AUTH=true`(development 전용)일 때 `curl -X POST localhost:8080/poll`로 호출한다.
+
+### 4. 운영 Webhook 등록
+
+배포 후 Cloud Run이 실제 앱을 서비스할 때 한 번 실행한다 (`.env`의 `SERVICE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` 사용).
+
+```bash
+npm run webhook:set      # setWebhook + 명령어 메뉴
+npm run webhook:delete   # 해제 (로컬 relay로 검증할 때)
+```
+
+### 5. 검사·테스트
 
 ```bash
 npm ci
