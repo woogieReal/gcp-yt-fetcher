@@ -3,7 +3,9 @@ import axios, { type AxiosInstance } from 'axios';
 /**
  * 신규 영상 감지 소스: YouTube Data API v3.
  * 공개 RSS(videos.xml)는 2026-12-20 기준 요청의 70~80%가 503이어서 공식 API로 교체했다 (task 7).
- * - 영상 목록: 채널의 업로드 재생목록(UU…)을 playlistItems.list로 조회 (1유닛)
+ * - 영상 목록: 채널의 일반 영상 재생목록(UULF…)을 playlistItems.list로 조회 (1유닛). 쇼츠는 알리지 않는다 (task 9).
+ *   UULF·UUSH는 비공식 재생목록이라, UULF가 404면(쇼츠 전용 채널이거나 동작 변경) 업로드 목록(UU…)에서
+ *   쇼츠 목록(UUSH…)에 든 영상을 뺀다 (3유닛). UUSH도 404면(쇼츠가 없는 채널) UU를 그대로 쓴다.
  * - 채널 확인: channels.list (1유닛)
  * - 영상 확인: videos.list (1유닛) — 영상 링크 단독 전송·`/add <영상 URL>`. Cloud Run(GCP IP)이 받는 영상 페이지는
  *   로컬과 구조가 달라 제목을 신뢰할 수 없었다 (task 8 운영 검증)
@@ -24,7 +26,7 @@ export interface Feed {
 }
 
 export interface FeedService {
-  /** 채널의 최근 업로드 영상(최대 15개)을 가져온다. 실패하면 FeedError. */
+  /** 채널의 최근 업로드 영상(최대 15개, 쇼츠 제외)을 가져온다. 실패하면 FeedError. */
   fetchFeed(channelId: string): Promise<Feed>;
   /** 채널이 있으면 제목을, 없으면 undefined를 반환한다. 조회 자체가 실패하면 FeedError. */
   getChannel(channelId: string): Promise<{ title: string } | undefined>;
@@ -52,9 +54,12 @@ const API_BASE = 'https://www.googleapis.com/youtube/v3';
 const MAX_RESULTS = 15;
 const DEFAULT_RETRY_DELAYS_MS = [500, 1500, 3000];
 
-/** 채널 ID(UC…)의 업로드 재생목록 ID(UU…). */
-export function uploadsPlaylistId(channelId: string): string {
-  return `UU${channelId.slice(2)}`;
+/** 채널 ID(UC…)에서 파생되는 재생목록 접두어. UU: 전체 업로드, UULF: 일반 영상(쇼츠·라이브 제외), UUSH: 쇼츠. */
+export type PlaylistKind = 'UU' | 'UULF' | 'UUSH';
+
+/** 채널 ID(UC…)의 재생목록 ID. 기본은 전체 업로드 재생목록(UU…). */
+export function uploadsPlaylistId(channelId: string, kind: PlaylistKind = 'UU'): string {
+  return `${kind}${channelId.slice(2)}`;
 }
 
 interface PlaylistItem {
@@ -128,14 +133,32 @@ export function createYoutubeFeedService({
     }
   }
 
+  function playlist(channelId: string, kind: PlaylistKind): Promise<unknown> {
+    return call('playlistItems', {
+      part: 'snippet,contentDetails',
+      playlistId: uploadsPlaylistId(channelId, kind),
+      maxResults: MAX_RESULTS,
+    });
+  }
+
   return {
     async fetchFeed(channelId) {
-      const data = await call('playlistItems', {
-        part: 'snippet,contentDetails',
-        playlistId: uploadsPlaylistId(channelId),
-        maxResults: MAX_RESULTS,
-      });
-      return parsePlaylistItems(channelId, data);
+      try {
+        return parsePlaylistItems(channelId, await playlist(channelId, 'UULF'));
+      } catch (err) {
+        if (!(err instanceof FeedError && err.isNotFound)) throw err;
+      }
+      // UU가 404면 채널 자체가 없는 것이므로 isNotFound FeedError를 그대로 던진다.
+      const feed = parsePlaylistItems(channelId, await playlist(channelId, 'UU'));
+      let shorts: Set<string>;
+      try {
+        shorts = new Set(parsePlaylistItems(channelId, await playlist(channelId, 'UUSH')).videos.map((v) => v.videoId));
+      } catch (err) {
+        if (!(err instanceof FeedError && err.isNotFound)) throw err;
+        shorts = new Set();
+      }
+      console.warn(`feed: 채널 ${channelId}의 UULF 재생목록이 없어 UU에서 쇼츠 ${shorts.size}개를 제외해 대체`);
+      return { title: feed.title, videos: feed.videos.filter((v) => !shorts.has(v.videoId)) };
     },
     async getChannel(channelId) {
       const data = (await call('channels', { part: 'snippet', id: channelId })) as {

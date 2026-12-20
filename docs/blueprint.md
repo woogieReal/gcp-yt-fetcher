@@ -157,7 +157,7 @@ gcp-yt-fetcher/
 │   │   ├── client.ts            # sendMessage, editMessageText, answerCallbackQuery
 │   │   └── types.ts             # 사용하는 Telegram Update 최소 타입
 │   ├── services/
-│   │   ├── feed.service.ts      # YouTube Data API: 업로드 재생목록·채널 조회 (task 7, rss.service.ts 대체)
+│   │   ├── feed.service.ts      # YouTube Data API: 업로드 재생목록(쇼츠 제외)·채널·영상 조회 (task 7, rss.service.ts 대체)
 │   │   ├── poll.service.ts      # 채널 순회 → 신규 영상 선별 → 승인 요청 발송
 │   │   ├── channel-resolver.service.ts  # URL → 채널 ID 추출
 │   │   ├── channel.service.ts   # Firestore channels CRUD
@@ -214,8 +214,9 @@ gcp-yt-fetcher/
 | 6 | `cicd-pipeline` | Phase 6, GitHub 저장소 설정 | `main` push 후 Actions 성공, 새 리비전 배포 확인 | 워크플로 트리거 경로를 `src/`, `test/` 등 제어 서버 관련 파일로 한정(`worker/` 변경은 트리거하지 않음) |
 | 7 | `youtube-data-api` | (추가) 신규 영상 감지 소스를 공개 RSS → YouTube Data API v3로 교체 | 운영 폴링에서 등록 채널 전부 조회 성공(`failedChannels: 0`), API 키가 Git·state·로그에 없음 | 운영에 채널 12개 등록 후 RSS가 요청의 70~80%를 503으로 반환(Cloud Run 12개 중 10개 실패)해 task 6 이후 추가 |
 | 8 | `deploy-verification` | 7장 시나리오 | 운영 환경 E2E 성공 (신규 영상 감지 → 승인 → 두 Mac 중 하나가 다운로드 → Drive 반영 → iOS 재생) | - |
+| 9 | `skip-shorts` | (추가) 정기 폴링에서 쇼츠 제외 (`UULF` 재생목록, 404 시 `UU` − `UUSH`) | 운영 폴링에서 등록 채널 전부 조회 성공, 쇼츠 알림 없음 | 운영 사용 중 사용자 요청(쇼츠는 다운로드하지 않음)으로 추가 |
 
-**진행 상태:** task 1(`gcp-infra-terraform`) 완료 (2026-12-18, PASS). GCP 인프라(Firestore, Pub/Sub, Cloud Run, Cloud Scheduler, IAM, Secret Manager, Artifact Registry, GitHub WIF) 34개 리소스 배포 완료. task 2(`project-init`) 완료 (2026-12-20, PASS). 제어 서버 골격(`config.ts`, `/health`), vitest·supertest 테스트, Dockerfile·compose 로컬 개발 환경 구성. task 3(`rss-detector`) 완료 (2026-12-20, PASS). `/poll`(Scheduler OIDC 검증) → RSS 신규 영상 감지 → Firestore `pending_approval` 기록 → 텔레그램 승인 요청 발송. task 4(`telegram-bot`) 완료 (2026-12-20, PASS). `/webhook`(Secret Token + Chat ID), `/add` `/list` `/remove`, 승인/무시 버튼, 영상 링크 단축 등록, Pub/Sub 발행, YouTube RSS 503 재시도. 운영 Webhook 등록(`npm run webhook:set`)은 task 6 배포 후 실행. task 5(`local-worker`) 완료 (2026-12-20, PASS). Python 워커(Pub/Sub Pull, H.264+AAC MP4 짧은 변 1080p, Drive 저장, 텔레그램 알림, 실패 분류·lease 연장), Mac mini에 launchd 등록. 회사 MacBook은 README 절차로 등록 예정. task 6(`cicd-pipeline`) 완료 (2026-12-20, PASS). GitHub Actions(WIF) 자동 배포 + 스모크 테스트, 첫 배포로 실제 앱 서비스 시작, 운영 Webhook 등록, Scheduler 실제 OIDC 호출 확인. task 7(`youtube-data-api`, 추가) 완료 (2026-12-20, PASS). 공개 RSS 503(요청의 70~80%) 때문에 신규 영상 감지를 YouTube Data API v3로 교체, API 키는 Secret Manager(write-only) → Cloud Run. 운영 폴링 12/12 채널 성공. task 8(`deploy-verification`) 완료 (2026-12-20, PASS). 실제 신규 영상(침착맨)으로 감지 → 승인 → Mac mini 다운로드 → Drive → iOS 재생 E2E 성공, 영상 링크 단독 전송·보호·로그·큐 확인, 영상 정보 조회를 YouTube Data API `videos.list`로 변경. **전체 task 완료.** 남은 사용자 작업: 회사 MacBook 워커 등록(README "로컬 다운로드 워커"). 각 task의 작업계획·검증결과·작업내역은 `docs/{n}_{name}/`에 있다.
+**진행 상태:** task 1(`gcp-infra-terraform`) 완료 (2026-12-18, PASS). GCP 인프라(Firestore, Pub/Sub, Cloud Run, Cloud Scheduler, IAM, Secret Manager, Artifact Registry, GitHub WIF) 34개 리소스 배포 완료. task 2(`project-init`) 완료 (2026-12-20, PASS). 제어 서버 골격(`config.ts`, `/health`), vitest·supertest 테스트, Dockerfile·compose 로컬 개발 환경 구성. task 3(`rss-detector`) 완료 (2026-12-20, PASS). `/poll`(Scheduler OIDC 검증) → RSS 신규 영상 감지 → Firestore `pending_approval` 기록 → 텔레그램 승인 요청 발송. task 4(`telegram-bot`) 완료 (2026-12-20, PASS). `/webhook`(Secret Token + Chat ID), `/add` `/list` `/remove`, 승인/무시 버튼, 영상 링크 단축 등록, Pub/Sub 발행, YouTube RSS 503 재시도. 운영 Webhook 등록(`npm run webhook:set`)은 task 6 배포 후 실행. task 5(`local-worker`) 완료 (2026-12-20, PASS). Python 워커(Pub/Sub Pull, H.264+AAC MP4 짧은 변 1080p, Drive 저장, 텔레그램 알림, 실패 분류·lease 연장), Mac mini에 launchd 등록. 회사 MacBook은 README 절차로 등록 예정. task 6(`cicd-pipeline`) 완료 (2026-12-20, PASS). GitHub Actions(WIF) 자동 배포 + 스모크 테스트, 첫 배포로 실제 앱 서비스 시작, 운영 Webhook 등록, Scheduler 실제 OIDC 호출 확인. task 7(`youtube-data-api`, 추가) 완료 (2026-12-20, PASS). 공개 RSS 503(요청의 70~80%) 때문에 신규 영상 감지를 YouTube Data API v3로 교체, API 키는 Secret Manager(write-only) → Cloud Run. 운영 폴링 12/12 채널 성공. task 8(`deploy-verification`) 완료 (2026-12-20, PASS). 실제 신규 영상(침착맨)으로 감지 → 승인 → Mac mini 다운로드 → Drive → iOS 재생 E2E 성공, 영상 링크 단독 전송·보호·로그·큐 확인, 영상 정보 조회를 YouTube Data API `videos.list`로 변경. task 9(`skip-shorts`, 추가) 진행 중. 정기 폴링이 `UULF` 재생목록을 조회해 쇼츠를 알리지 않음. 남은 사용자 작업: 회사 MacBook 워커 등록(README "로컬 다운로드 워커"). 각 task의 작업계획·검증결과·작업내역은 `docs/{n}_{name}/`에 있다.
 
 **task 진행 규칙** (`gcp-task-reminder`와 동일)
 * **순서 제약:** task 6(`cicd-pipeline`)은 반드시 task 4(`telegram-bot`) 이후 진행한다. task 3의 `/poll`은 인증 없이 로컬에서만 호출해 검증한다.
@@ -327,6 +328,7 @@ gcp-yt-fetcher/
 
 **신규 영상 폴링 (`feed.service.ts`, task 7에서 RSS → YouTube Data API v3)**
 * 등록된 모든 채널의 업로드 재생목록(`UU` + 채널 ID의 `UC` 뒤 부분)을 `playlistItems.list?part=snippet,contentDetails&maxResults=15`(1유닛)로 순회 조회해 Firestore 기존 ID와 대조. 게시 시각은 `contentDetails.videoPublishedAt`(없으면 비공개·삭제 영상이라 건너뜀), 채널 제목은 `snippet.channelTitle`
+* (task 9 변경) **쇼츠 제외:** 업로드 재생목록 `UU` 대신 일반 영상만 담긴 `UULF`(쇼츠·라이브 다시보기 제외)를 조회한다(비용 동일 1유닛). `UULF`·`UUSH`(쇼츠)는 비공식 재생목록이라 `UULF`가 404면 `UU`에서 `UUSH` 최근 15개에 든 영상을 뺀다(3유닛, `console.warn` 기록). `UUSH`도 404면(쇼츠 없는 채널) `UU`를 그대로 쓰고, `UU`까지 404면 채널 없음. 2026-12-20 운영 채널 14개 확인: 전부 `UU` ≈ `UULF` + `UUSH`, 쇼츠가 없는 채널 3개는 `UUSH`가 404. 영상 링크 직접 전송(수동 다운로드)은 쇼츠도 그대로 지원
 * API 키는 `X-Goog-Api-Key` 헤더로 보낸다(URL·로그에 키가 남지 않게). 키는 YouTube Data API로만 제한해 gcloud로 발급하고 ephemeral 변수 → write-only 시크릿 버전(`yt-fetcher-youtube-api-key`) → Cloud Run env `YOUTUBE_API_KEY`
 * 할당량: 무료 일 10,000유닛. 폴링은 채널당 1유닛(채널 12개 × 48회 ≈ 576유닛/일). 채널이 200개를 넘으면 한도에 가까워진다
 * 오류: 5xx·429·네트워크는 0.5/1.5/3초 간격 최대 4회 시도, 403(할당량·키)·400은 재시도 없이 사유(`quotaExceeded` 등) 기록, 404(`playlistNotFound`)는 채널 없음

@@ -1,5 +1,5 @@
 import { AxiosError, AxiosHeaders } from 'axios';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createYoutubeFeedService, FeedError, parsePlaylistItems, uploadsPlaylistId } from './feed.service.js';
 
 const CH = 'UCUj6rrhMTR9pipbAWBAMvUQ';
@@ -31,11 +31,17 @@ function httpError(status: number, reason?: string) {
   });
 }
 
+function playlistIds(http: { get: ReturnType<typeof vi.fn> }): string[] {
+  return http.get.mock.calls.map((call) => (call[1] as { params: { playlistId: string } }).params.playlistId);
+}
+
 const noWait = { retryDelaysMs: [10, 20, 30], sleep: vi.fn(async () => {}) };
 
 describe('uploadsPlaylistId', () => {
-  it('채널 ID의 UC를 UU로 바꾼다', () => {
+  it('채널 ID의 UC를 재생목록 접두어로 바꾼다', () => {
     expect(uploadsPlaylistId(CH)).toBe('UUUj6rrhMTR9pipbAWBAMvUQ');
+    expect(uploadsPlaylistId(CH, 'UULF')).toBe('UULFUj6rrhMTR9pipbAWBAMvUQ');
+    expect(uploadsPlaylistId(CH, 'UUSH')).toBe('UUSHUj6rrhMTR9pipbAWBAMvUQ');
   });
 });
 
@@ -72,14 +78,14 @@ describe('parsePlaylistItems', () => {
 });
 
 describe('createYoutubeFeedService', () => {
-  it('fetchFeed: 업로드 재생목록을 1유닛 호출로 조회하고, 키는 헤더로만 보낸다', async () => {
+  it('fetchFeed: 일반 영상 재생목록(UULF)을 1유닛 호출로 조회하고, 키는 헤더로만 보낸다', async () => {
     const http = { get: vi.fn().mockResolvedValue({ data: { items: [item('aaaaaaaaaaa', '와꾸', '2026-12-19T07:00:07Z')] } }) };
     const feed = await createYoutubeFeedService({ apiKey: API_KEY, http, ...noWait }).fetchFeed(CH);
     expect(feed.title).toBe('침착맨');
     expect(feed.videos).toHaveLength(1);
     const [url, options] = http.get.mock.calls[0]!;
     expect(url).toBe('https://www.googleapis.com/youtube/v3/playlistItems');
-    expect(options.params).toEqual({ part: 'snippet,contentDetails', playlistId: 'UUUj6rrhMTR9pipbAWBAMvUQ', maxResults: 15 });
+    expect(options.params).toEqual({ part: 'snippet,contentDetails', playlistId: 'UULFUj6rrhMTR9pipbAWBAMvUQ', maxResults: 15 });
     expect(options.headers).toEqual({ 'X-Goog-Api-Key': API_KEY });
     expect(JSON.stringify([url, options.params])).not.toContain(API_KEY);
   });
@@ -138,14 +144,73 @@ describe('createYoutubeFeedService', () => {
     expect(http.get).toHaveBeenCalledTimes(4);
   });
 
-  it('404(playlistNotFound)는 재시도하지 않고 isNotFound', async () => {
+  it('UULF와 UU가 모두 404면 재시도 없이 isNotFound (채널 없음)', async () => {
     const http = { get: vi.fn().mockRejectedValue(httpError(404, 'playlistNotFound')) };
     const err = (await createYoutubeFeedService({ apiKey: API_KEY, http, ...noWait })
       .fetchFeed(CH)
       .catch((e: unknown) => e)) as FeedError;
     expect(err.isNotFound).toBe(true);
     expect(err.message).toBe('YouTube API playlistItems 실패 (status 404, playlistNotFound)');
-    expect(http.get).toHaveBeenCalledTimes(1);
+    expect(playlistIds(http)).toEqual(['UULFUj6rrhMTR9pipbAWBAMvUQ', 'UUUj6rrhMTR9pipbAWBAMvUQ']);
+  });
+
+  describe('UULF 404 폴백', () => {
+    const uploads = {
+      data: {
+        items: [
+          item('short000001', '쇼츠', '2026-12-19T09:00:00Z'),
+          item('long0000001', '본편', '2026-12-19T08:00:00Z'),
+        ],
+      },
+    };
+    beforeEach(() => vi.spyOn(console, 'warn').mockImplementation(() => {}));
+    afterEach(() => vi.restoreAllMocks());
+
+    it('UU에서 UUSH에 든 쇼츠를 빼고 경고를 남긴다', async () => {
+      const http = {
+        get: vi
+          .fn()
+          .mockRejectedValueOnce(httpError(404, 'playlistNotFound'))
+          .mockResolvedValueOnce(uploads)
+          .mockResolvedValueOnce({ data: { items: [item('short000001', '쇼츠', '2026-12-19T09:00:00Z')] } }),
+      };
+      const feed = await createYoutubeFeedService({ apiKey: API_KEY, http, ...noWait }).fetchFeed(CH);
+      expect(feed.title).toBe('침착맨');
+      expect(feed.videos.map((v) => v.videoId)).toEqual(['long0000001']);
+      expect(playlistIds(http)).toEqual(['UULFUj6rrhMTR9pipbAWBAMvUQ', 'UUUj6rrhMTR9pipbAWBAMvUQ', 'UUSHUj6rrhMTR9pipbAWBAMvUQ']);
+      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('쇼츠 1개를 제외'));
+    });
+
+    it('UUSH도 404(쇼츠 없는 채널)면 UU를 그대로 쓴다', async () => {
+      const http = {
+        get: vi
+          .fn()
+          .mockRejectedValueOnce(httpError(404, 'playlistNotFound'))
+          .mockResolvedValueOnce(uploads)
+          .mockRejectedValueOnce(httpError(404, 'playlistNotFound')),
+      };
+      const feed = await createYoutubeFeedService({ apiKey: API_KEY, http, ...noWait }).fetchFeed(CH);
+      expect(feed.videos.map((v) => v.videoId)).toEqual(['short000001', 'long0000001']);
+    });
+
+    it('UUSH 조회가 404 외 오류면 쇼츠를 거르지 못하므로 FeedError', async () => {
+      const http = {
+        get: vi
+          .fn()
+          .mockRejectedValueOnce(httpError(404, 'playlistNotFound'))
+          .mockResolvedValueOnce(uploads)
+          .mockRejectedValueOnce(httpError(403, 'quotaExceeded')),
+      };
+      await expect(createYoutubeFeedService({ apiKey: API_KEY, http, ...noWait }).fetchFeed(CH)).rejects.toThrow(
+        'status 403, quotaExceeded',
+      );
+    });
+
+    it('UULF가 404 외 오류면 폴백하지 않는다', async () => {
+      const http = { get: vi.fn().mockRejectedValue(httpError(403, 'quotaExceeded')) };
+      await expect(createYoutubeFeedService({ apiKey: API_KEY, http, ...noWait }).fetchFeed(CH)).rejects.toThrow(FeedError);
+      expect(playlistIds(http)).toEqual(['UULFUj6rrhMTR9pipbAWBAMvUQ']);
+    });
   });
 
   it.each([
