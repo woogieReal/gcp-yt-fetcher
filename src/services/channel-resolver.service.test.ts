@@ -72,6 +72,18 @@ describe('페이지 파싱', () => {
     expect(extractVideoInfoFromVideoPage(VIDEO_PAGE)).toEqual({ channelId: CH, title: "Tom & Jerry 'Live'" });
   });
 
+  it('영상 페이지: og:title이 없으면 videoDetails의 title(JSON 이스케이프 포함)을 쓴다', () => {
+    const page = `<html><script>var ytInitialPlayerResponse = {"videoDetails":{"videoId":"nPH9uR2BMig","title":"프로로 돌아 온 \\"제왕\\", B\\u0026W 제플린 프로","lengthSeconds":"738","channelId":"${CH}"}};</script></html>`;
+    expect(extractVideoInfoFromVideoPage(page)).toEqual({ channelId: CH, title: '프로로 돌아 온 "제왕", B&W 제플린 프로' });
+  });
+
+  it('영상 페이지: og:title도 videoDetails title도 없으면 제목 없음', () => {
+    expect(extractVideoInfoFromVideoPage(`{"videoDetails":{"videoId":"x","channelId":"${CH}"}}`)).toEqual({
+      channelId: CH,
+      title: undefined,
+    });
+  });
+
   it('영상 페이지: videoDetails가 없으면 채널 ID 없음', () => {
     expect(extractVideoInfoFromVideoPage(`{"channelId":"${OTHER_CH}"}`).channelId).toBeUndefined();
   });
