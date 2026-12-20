@@ -47,6 +47,13 @@ const server = app.listen(config.port, () => {
   console.log(`yt-fetcher-api listening on port ${config.port} (${config.nodeEnv})`);
 });
 
+// Google 클라이언트 라이브러리(google-gax)는 인증 정보 로드에 실패하면 요청 Promise와 별개로
+// 내부 Promise도 거부해 unhandled rejection이 생긴다. Node 기본 동작은 프로세스 종료라서
+// 처리 중인 다른 요청(Telegram Webhook 등)까지 끊기므로, 요청 쪽 오류 처리(500)에 맡기고 로그만 남긴다.
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled rejection:', reason instanceof Error ? reason.message : reason);
+});
+
 // Cloud Run은 인스턴스를 내릴 때 SIGTERM을 보낸다.
 process.on('SIGTERM', () => {
   server.close(() => process.exit(0));
