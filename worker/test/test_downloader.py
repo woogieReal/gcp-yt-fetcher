@@ -71,7 +71,7 @@ class TestFormat:
         assert opts["merge_output_format"] == "mp4"
         assert opts["outtmpl"] == OUTPUT_TEMPLATE
         assert "[%(id)s]" in OUTPUT_TEMPLATE
-        assert OUTPUT_TEMPLATE.startswith("%(channel)s/")
+        assert OUTPUT_TEMPLATE.startswith("%(channel)s - ")
 
     def test_완성본만_Drive에_두고_임시_파일은_로컬에서_처리한다(self, tmp_path):
         opts = build_ydl_opts(tmp_path)
@@ -159,7 +159,7 @@ class FakeYDL:
 
     def prepare_filename(self, info):
         home = Path(self.opts["paths"]["home"])
-        return str(home / info["channel"] / f"{info['title']} [{info['id']}].mp4")
+        return str(home / f"{info['channel']} - {info['title']} [{info['id']}].mp4")
 
     def process_ie_result(self, info, download=True):
         self.downloaded = True
@@ -182,18 +182,18 @@ def factory(holder, **kwargs):
 
 
 class TestDownload:
-    def test_채널명_폴더에_제목_videoId_mp4로_저장한다(self, tmp_path):
+    def test_채널명_제목_videoId_mp4로_저장한다(self, tmp_path):
         made = []
         result = download("Qk0JZ5ca6oU", tmp_path, ydl_factory=factory(made, info=INFO))
-        assert result.filepath == tmp_path / "Google for Developers" / "How to make apps [Qk0JZ5ca6oU].mp4"
+        assert result.filepath == tmp_path / "Google for Developers - How to make apps [Qk0JZ5ca6oU].mp4"
         assert result.filepath.exists()
         assert result.already_existed is False
         assert result.channel == "Google for Developers"
         assert made[0].downloaded is True
 
     def test_이미_있는_파일이면_다시_받지_않는다(self, tmp_path):
-        target = tmp_path / "Google for Developers" / "How to make apps [Qk0JZ5ca6oU].mp4"
-        target.parent.mkdir(parents=True)
+        target = tmp_path / "Google for Developers - How to make apps [Qk0JZ5ca6oU].mp4"
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b"old")
         made = []
         result = download("Qk0JZ5ca6oU", tmp_path, ydl_factory=factory(made, info=INFO))

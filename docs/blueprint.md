@@ -381,7 +381,7 @@ gcp-yt-fetcher/
 * (task 5 결정) yt-dlp `paths`: `home`은 Drive 동기화 폴더, `temp`는 로컬 임시 폴더 — `.part`·분리된 영상/음성 파일이 Drive에 동기화되지 않게 한다
 * 이미 같은 파일(`[{videoId}].mp4`)이 있으면 다시 받지 않고 완료 처리한다(덮어쓰기 대신 건너뛰기 — 결과는 같고 비용이 없다)
 * 오디오 추출용 postprocessor(`FFmpegExtractAudio`, ID3 태깅, 앨범아트 임베드)는 제거하고, 비디오+오디오 병합(`merge_output_format: mp4`)으로 교체
-* 저장 경로: `{DRIVE_SYNC_PATH}/{채널명}/{영상 제목} [{videoId}].mp4` — 파일명에 `videoId`를 포함해 중복 다운로드 시 동일 파일로 덮어써지게 해 멱등성을 확보한다(8장 중복 발송 대응)
+* 저장 경로: `{DRIVE_SYNC_PATH}/{채널명} - {영상 제목} [{videoId}].mp4` (채널 하위폴더 없이 평평하게 저장, 2026-12-21 변경) — 파일명에 `videoId`를 포함해 중복 다운로드 시 동일 파일로 덮어써지게 해 멱등성을 확보한다(8장 중복 발송 대응)
 * `progress_hooks`로 다운로드 진행률을 받아 로그에 남긴다 (텔레그램에는 시작/완료만 보내 메시지 폭주를 막는다)
 
 **`notifier.py`**: 텔레그램 `sendMessage`로 `"💻 [DEVICE_NAME] 다운로드 시작"` / `"✅ Google Drive 저장 완료"` / 실패 시 `"⚠️ [DEVICE_NAME] 다운로드 실패: <사유>"` 발송

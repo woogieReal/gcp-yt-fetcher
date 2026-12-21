@@ -42,8 +42,9 @@ MAX_LONG_SIDE = 1920
 _LIMIT = f"[vcodec^=avc1][width<={MAX_LONG_SIDE}][height<={MAX_LONG_SIDE}]"
 VIDEO_FORMAT = f"bestvideo[ext=mp4]{_LIMIT}+bestaudio[ext=m4a]/best[ext=mp4]{_LIMIT}"
 FORMAT_SORT = ["res:1080"]
-# 파일명에 videoId를 넣어 같은 영상이 다시 와도 같은 파일이 되게 한다 (중복 전달 멱등성).
-OUTPUT_TEMPLATE = "%(channel)s/%(title)s [%(id)s].%(ext)s"
+# 채널 하위폴더 없이 평평하게 저장한다. 파일명에 채널명과 videoId를 넣어
+# 같은 영상이 다시 와도 같은 파일이 되게 한다 (중복 전달 멱등성).
+OUTPUT_TEMPLATE = "%(channel)s - %(title)s [%(id)s].%(ext)s"
 TEMP_DIR = Path(tempfile.gettempdir()) / "ytfetcher-worker"
 
 
@@ -162,7 +163,7 @@ def _progress_logger(video_id: str) -> Callable[[dict], None]:
 
 
 def download(video_id: str, drive_path: Path, ydl_factory: Callable[[dict], Any] = yt_dlp.YoutubeDL) -> DownloadResult:
-    """영상을 받아 drive_path/{채널명}/{제목} [{videoId}].mp4로 저장한다. 실패하면 DownloadFailure."""
+    """영상을 받아 drive_path/{채널명} - {제목} [{videoId}].mp4로 저장한다. 실패하면 DownloadFailure."""
     url = f"https://www.youtube.com/watch?v={video_id}"
     TEMP_DIR.mkdir(parents=True, exist_ok=True)
     opts = build_ydl_opts(drive_path, _progress_logger(video_id))
